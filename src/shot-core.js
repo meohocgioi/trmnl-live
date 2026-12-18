@@ -145,6 +145,8 @@ async function pageShot(page) {
         // YouTube chặn trình duyệt chạy từ máy chủ: "Sign in to confirm you're not a bot"
         const t = (document.body && document.body.innerText) || '';
         if (/confirm you.{0,3}re not a bot/i.test(t)) return 'bot';
+        // YouTube báo trình duyệt không phát được (trình duyệt Cloudflare thiếu bộ giải mã H.264/AAC)
+        if (/your browser can.{0,3}t play this video/i.test(t)) return 'noplay';
         return false;
       },
       { timeout: 15000, polling: 500 },
@@ -152,6 +154,7 @@ async function pageShot(page) {
     .then((h) => h.jsonValue())
     .catch(() => null);
   if (state === 'bot') return { error: 'YouTube chặn trình duyệt của bot (đòi đăng nhập để xác nhận không phải bot)', blocked: true };
+  if (state === 'noplay') return { error: 'YouTube báo trình duyệt của bot không phát được video này', blocked: true };
   if (state !== 'ok') return { error: 'video không phát được (bị chặn / cần đăng nhập / chưa có hình)' };
   await page.keyboard.press('Escape').catch(() => {}); // đóng popup đăng nhập nếu có
   await sleep(1500);
@@ -277,7 +280,7 @@ async function pageShot(page) {
  * Lấy hình nhiều phòng live trong 1 lần mở trình duyệt.
  * targets: [{ id, url, cookie, domain, stream }]   stream=true → thử cách "stream" trước (TikTok)
  * opts.origin: địa chỉ công khai của Worker (nơi có trang giải mã /ff/)
- * Trả: { id: { img, type, via } | { error, blocked? } }
+ * Trả: { id: { img, type, via } | { error, blocked? } }   blocked=true: trang từ chối/không phát được → nên giãn lượt thử
  */
 export async function shootAll(browser, targets, opts = {}) {
   const results = {};

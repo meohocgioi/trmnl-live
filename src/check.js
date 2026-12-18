@@ -79,7 +79,7 @@ export async function runCheck(env, opts = {}) {
         events.push({ id, live: info.live, title: info.title, liveSince: prev.liveSince });
       }
       if (info.live && !prev.live) u.liveSince = now;
-      if (!info.live) u.liveSince = null;
+      if (!info.live) { u.liveSince = null; delete u.hold; }
       u.live = !!info.live;
       u.title = info.title || null;
       u.viewers = info.live ? info.viewers ?? null : null;
@@ -143,6 +143,9 @@ export async function runCheck(env, opts = {}) {
       // stream: lấy khung hình từ chính luồng video trang đang tải (không cần trình duyệt phát được video)
       targets.push({ id, url: liveUrl, cookie: env.TIKTOK_COOKIE, domain: '.tiktok.com', stream: true });
     } else if (plat === 'yt' && canBrowser && info.videoId) {
+      // Trang vừa từ chối / không phát được → nghỉ 30 phút rồi mới thử lại (nút Chụp ngay thì thử luôn)
+      const hold = st.users[id].hold;
+      if (!forceShot && hold && hold.until > now) continue;
       // Chụp khung hình đang phát từ trình phát YouTube (không phải ảnh bìa)
       targets.push({
         id,
@@ -180,14 +183,20 @@ export async function runCheck(env, opts = {}) {
       u.shotKind = 'screen';
       u.shotVia = r.via || null;
       u.shotError = null;
+      delete u.hold;
       continue;
     }
+    if (r) {
+      if (r.blocked) u.hold = { until: now + 30 * 60000, msg: r.error };
+      else delete u.hold;
+    }
+    const held = !r && u.hold && u.hold.until > now ? u.hold.msg : null; // đang nghỉ thử → vẫn báo lý do
     // Không chụp được (trình duyệt bận / lỗi / bị chặn) mà vẫn còn ảnh chụp THẬT của phiên live này → giữ ảnh đó,
     // không thay bằng ảnh bìa (ảnh bìa là hình streamer tự đặt, khác màn hình live).
     // YouTube: chỉ giữ tối đa 30 phút, sau đó chuyển sang thumbnail.
     if (cfg.shotMode === 'screen' && u.shotKind === 'screen' && u.shotAt &&
         (!u.liveSince || u.shotAt >= u.liveSince) && (plat !== 'yt' || now - u.shotAt < 30 * 60000)) {
-      u.shotError = r?.error ? `${r.error} — giữ ảnh chụp lúc ${fmtTime(u.shotAt)}` : null;
+      u.shotError = r?.error || held ? `${r?.error || held} — giữ ảnh chụp lúc ${fmtTime(u.shotAt)}` : null;
       continue;
     }
     // YouTube: thumbnail live (TikTok/Facebook: dự phòng khi không chụp được)
@@ -206,7 +215,10 @@ export async function runCheck(env, opts = {}) {
       u.shotAt = now;
       u.shotKind = plat === 'yt' ? 'thumb' : 'cover';
     }
-    if (plat === 'yt') u.shotError = r?.error ? `${r.blocked ? r.error : `chụp trình phát lỗi (${r.error})`} — đang dùng thumbnail` : ok ? null : 'không lấy được thumbnail live';
+    if (plat === 'yt') {
+      const why = r?.error ? (r.blocked ? r.error : `chụp trình phát lỗi (${r.error})`) : held;
+      u.shotError = why ? `${why} — đang dùng thumbnail` : ok ? null : 'không lấy được thumbnail live';
+    }
     else if (cfg.shotMode === 'cover') u.shotError = null;
     else u.shotError = r?.error || (env.BROWSER ? (canBrowser ? 'không có link video' : 'chưa tới lượt chụp / hết quota trình duyệt') : 'chưa bật Browser Rendering');
   }

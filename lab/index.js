@@ -42,6 +42,8 @@ export default {
 async function run(req, env) {
   const url0 = new URL(req.url);
   if (url0.pathname === '/v') return new Response(env.LABV || '');
+  // Worker thử nghiệm mở trình duyệt (tốn phút trình duyệt) → chỉ chạy khi có khoá do lượt chạy GitHub Actions đặt
+  if (!env.LABKEY || url0.searchParams.get('k') !== env.LABKEY) return new Response('locked', { status: 403 });
   if (url0.pathname === '/limits') {
     const out = {};
     for (const k of ['limits', 'sessions', 'history']) {

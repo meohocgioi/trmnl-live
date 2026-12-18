@@ -41,9 +41,22 @@ Markup: dán nội dung file [`trmnl/full.liquid`](trmnl/full.liquid).
 ## Lệnh Telegram
 `/status` `/shot` `/shot tên` `/add link` (TikTok/YouTube/Facebook) `/add yt tên` `/add fb tên` `/add tt tên` `/remove tên` `/list` `/settings` `/trmnl` `/help`
 
-- TikTok: chụp màn hình phòng live (tốn quota trình duyệt), dự phòng ảnh cover.
-- YouTube: ảnh thumbnail live do YouTube cập nhật, không tốn quota.
+- TikTok: lấy 1 khung hình từ chính luồng video mà trang live đang tải (xem "Cách lấy hình" bên dưới); dự phòng ảnh cover.
+- YouTube: chụp trình phát nếu trang phát được trong trình duyệt của bot; nếu YouTube chặn ("Sign in to confirm you're not a bot") hoặc báo không phát được thì dùng thumbnail live và nghỉ thử 30 phút.
 - Facebook (thử nghiệm): cần `FACEBOOK_COOKIE`.
+
+## Cách lấy hình
+Trình duyệt Cloudflare Browser Run (Chrome 159, từ tháng 12/2026) không giải mã được video H.264/AAC, nên trang TikTok báo "Try another browser" và không thể chụp màn hình video như trước.
+
+Bot vẫn mở trang live như cũ, nhưng thay vì chụp màn hình thì:
+1. bắt link luồng `.flv` mà trang tự tải, rồi tải ~700KB đầu của luồng ngay trong trang;
+2. chuyển đoạn đó sang trang `/ff/` (do chính Worker phục vụ) để giải mã 1 khung hình bằng [ffmpeg.wasm](https://github.com/ffmpegwasm/ffmpeg.wasm), cắt viền đen và nén JPEG.
+
+Hình lấy theo cách này không bị popup/nút bấm của trang che. Nếu sau này trình duyệt phát lại được video thì cách chụp màn hình cũ vẫn là phương án dự phòng.
+
+Thư mục `public/ff/` chứa trang giải mã; `scripts/prep-ff.mjs` (tự chạy khi deploy) chép ffmpeg.wasm từ `node_modules` vào đó và chia lõi `.wasm` 32MB thành 2 phần vì Cloudflare giới hạn 25MB mỗi tệp. Lõi `@ffmpeg/core` là bản dựng FFmpeg theo giấy phép GPL; mã nguồn ở kho ffmpeg.wasm nêu trên.
+
+Mã xử lý nằm ở `src/shot-core.js` (không phụ thuộc Cloudflare, chạy thử được với Chrome thường + `puppeteer-core`).
 
 ## Giới hạn gói Free
 - Browser Rendering: 10 phút/ngày → bot tự dừng chụp màn hình ở 540s và chuyển sang ảnh cover.

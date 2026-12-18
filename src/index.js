@@ -147,7 +147,9 @@ async function tick(env) {
     const st = await getState(env);
     const anyLive = Object.values(st.users || {}).some((u) => u.live);
     const lead = Math.min(180000, Math.max(80000, ((st.budget && st.budget.avgSec) || 20) * 1000 + 50000));
-    if (anyLive && now >= sch.next - lead && now < sch.next + 60000) {
+    // TRMNL ngừng lấy dữ liệu (đang ngủ / tắt) → không chụp đón lượt nữa
+    const polling = now - sch.last < sch.interval * 2 + 5 * 60000;
+    if (anyLive && polling && now >= sch.next - lead && now < sch.next + 60000) {
       const key = 'jit:' + Math.round(sch.next / 60000);
       if (!(await env.KV.get(key))) {
         await env.KV.put(key, '1', { expirationTtl: 600 });
