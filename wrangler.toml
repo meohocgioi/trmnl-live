@@ -4,7 +4,7 @@ compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
-# Kiểm tra định kỳ mỗi 5 phút (bên trong tự bỏ qua nếu chưa tới "interval" đặt trong bot)
+# Chạy mỗi phút: bên trong tự bỏ qua nếu chưa tới "interval" đặt trong bot, và chụp ảnh ngay trước lượt TRMNL lấy dữ liệu
 [triggers]
 crons = ["* * * * *"]
 
@@ -17,6 +17,14 @@ binding = "BROWSER"
 [[kv_namespaces]]
 binding = "KV"
 id = "__KV_ID__"
+
+# Trang giải mã khung hình /ff/ (ffmpeg.wasm) cho trình duyệt của bot.
+# scripts/prep-ff.mjs chép các tệp từ node_modules vào public/ff/ trước mỗi lần deploy.
+[assets]
+directory = "./public"
+
+[build]
+command = "node scripts/prep-ff.mjs"
 
 [observability]
 enabled = true

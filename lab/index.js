@@ -45,8 +45,12 @@ async function run(req, env) {
     for (const k of ['limits', 'sessions', 'history']) {
       try { out[k] = await puppeteer[k](env.BROWSER); } catch (e) { out[k] = 'ERR ' + e.message; }
     }
-    if (Array.isArray(out.history)) out.history = out.history.slice(0, 25);
-    return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json' } });
+    if (Array.isArray(out.history)) {
+      // gọn: "ngày giờ(UTC) số-giây lý-do" cho mỗi phiên trình duyệt gần đây
+      out.historyCount = out.history.length;
+      out.history = out.history.map((h) => `${new Date(h.startTime).toISOString().slice(5, 16)} ${Math.round(((h.endTime || Date.now()) - h.startTime) / 1000)}s ${h.closeReasonText || ''}`);
+    }
+    return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json' } });
   }
   // Chẩn đoán: mở trang đúng như bot chính, báo lại trình duyệt thấy gì (video, chữ trên trang, lỗi) + ảnh chụp cả trang
   if (url0.pathname === '/diag') {
@@ -129,11 +133,15 @@ async function run(req, env) {
   }
   if (url0.pathname === '/shot') {
     const target = url0.searchParams.get('url');
-    const r = await screenshotTargets(env, [{ id: 'x', url: target, cookie: 'SOCS=CAI; CONSENT=YES+1', domain: '.youtube.com' }]);
+    // Chạy đúng đoạn mã của bot chính (src/shot.js) với 1 trang live
+    const isTT = /tiktok\.com/.test(target);
+    const r = await screenshotTargets(env, [isTT
+      ? { id: 'x', url: target, domain: '.tiktok.com', stream: true }
+      : { id: 'x', url: target, cookie: 'SOCS=CAI; CONSENT=YES+1', domain: '.youtube.com' }], { origin: url0.origin });
     const x = r.results.x || {};
-    if (x.png && env.KV && url0.searchParams.get('save')) await env.KV.put('lab:shot', x.png, { expirationTtl: 86400 });
-    if (x.png) return new Response(x.png, { headers: { 'content-type': 'image/png', 'x-ms': String(r.ms) } });
-    return new Response(JSON.stringify({ error: x.error, ms: r.ms }), { headers: { 'content-type': 'application/json' } });
+    const key = url0.searchParams.get('key') || 'lab:shot';
+    if (x.img && env.KV) await env.KV.put(key, x.img, { expirationTtl: 86400 });
+    return new Response(JSON.stringify({ ok: !!x.img, via: x.via, type: x.type, bytes: x.img ? x.img.length : 0, w: x.w, h: x.h, error: x.error, blocked: x.blocked, ms: r.ms, key }), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
   if (url0.pathname === '/ytraw') {
     const h0 = url0.searchParams.get('h');

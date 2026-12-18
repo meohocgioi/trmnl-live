@@ -71,6 +71,7 @@ export default {
 
     if (p === '/trmnl') {
       ctx.waitUntil(recordPoll(env).catch(() => {}));
+      ctx.waitUntil(rememberOrigin(env, url.origin).catch(() => {}));
       return json(await trmnlPayload(env, url.origin));
     }
 
@@ -125,7 +126,10 @@ export default {
 
     if (p === '/tg' && req.method === 'POST') return handleTelegram(req, env, ctx);
 
-    if (p === '/setup') return json(await setupWebhook(env, url.origin));
+    if (p === '/setup') {
+      await rememberOrigin(env, url.origin).catch(() => {});
+      return json(await setupWebhook(env, url.origin));
+    }
 
     return new Response('Not found', { status: 404 });
   },
@@ -152,4 +156,12 @@ async function tick(env) {
     }
   }
   return runCheck(env);
+}
+
+// Ghi lại địa chỉ công khai của Worker: lượt kiểm tra theo lịch (cron) cần nó để mở trang giải mã /ff/
+let knownOrigin = null;
+async function rememberOrigin(env, origin) {
+  if (knownOrigin === origin) return;
+  if ((await env.KV.get('origin')) !== origin) await env.KV.put('origin', origin);
+  knownOrigin = origin;
 }

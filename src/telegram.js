@@ -127,7 +127,7 @@ function userBlock(id, s, now) {
     const v = s.viewers != null && s.viewers !== '' ? `👁 <b>${s.viewers}</b> người xem · ` : '';
     if (s.liveSince) L.push(`   ${v}⏳ live từ ${fmtTime(s.liveSince)} (${fmtDur(now - s.liveSince)})`);
     else if (v) L.push(`   ${v.replace(/ · $/, '')}`);
-    if (s.shotAt) L.push(`   📸 Ảnh lúc ${fmtTime(s.shotAt)} · ${KIND[s.shotKind] || 'ảnh'}`);
+    if (s.shotAt) L.push(`   📸 Ảnh lúc ${fmtTime(s.shotAt)} · ${(s.shotKind === 'screen' && s.shotVia === 'stream' ? 'hình từ luồng live' : KIND[s.shotKind]) || 'ảnh'}`);
     if (s.shotError) L.push(`   ⚠️ <i>${esc(s.shotError)}</i>`);
   }
   if (s.unknown && !longFail) L.push(`   ⚠️ <i>Lần kiểm tra vừa rồi bị ${idInfo(id).P.name} chặn — đang giữ trạng thái lần trước, sẽ thử lại</i>`);

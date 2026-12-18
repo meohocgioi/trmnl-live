@@ -15,6 +15,8 @@ jobs:
         with:
           node-version: 22
       - run: npm install --no-audit --no-fund
+      - name: Chuẩn bị trang giải mã /ff/
+        run: node scripts/prep-ff.mjs
       - name: Deploy lab worker
         run: npx wrangler deploy --config lab/wrangler.toml
       - name: Test
@@ -22,12 +24,14 @@ jobs:
           sleep 8
           B=https://trmnl-live-lab.meohocgioi.workers.dev
           q() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
-          echo "=== LIMITS"; curl -s --max-time 60 "$B/limits" | head -c 1500; echo
-          echo "=== YT CHECK"; curl -s --max-time 60 "$B/yt?h=tructiepgame-official" | tee yt.json | head -c 700; echo
+          echo "=== FF"; curl -s -o /dev/null -w "page %{http_code} %{size_download}B\n" "$B/ff/"; curl -s -o /dev/null -w "core-0 %{http_code} %{size_download}B %{time_total}s\n" "$B/ff/core-0.wasm"; curl -s "$B/ff/core.json"; echo
+          for U in ducnguyen37999 quakhu.cuaanh bacgau1989 embechiiu_; do
+            echo "=== SHOT TT $U"; curl -s --max-time 150 "$B/shot?key=lab:shot:tt:$U&url=$(q "https://www.tiktok.com/@$U/live")"; echo
+          done
+          echo "=== YT CHECK"; curl -s --max-time 60 "$B/yt?h=tructiepgame-official" | tee yt.json | head -c 300; echo
           VID=$(python3 -c "import json;print(json.load(open('yt.json')).get('videoId') or 'jfKfPfyJRdk')" 2>/dev/null || echo jfKfPfyJRdk)
-          echo "=== DIAG YT $VID"; curl -s --max-time 150 "$B/diag?key=lab:diag:yt&url=$(q "https://www.youtube.com/watch?v=$VID")"; echo
-          sleep 3
-          echo "=== DIAG TT"; curl -s --max-time 150 "$B/diag?key=lab:diag:tt&url=$(q "https://www.tiktok.com/@${TT:-ducnguyen37999}/live")"; echo
+          echo "=== SHOT YT $VID"; curl -s --max-time 150 "$B/shot?key=lab:shot:yt&url=$(q "https://www.youtube.com/watch?v=$VID")"; echo
+          echo "=== HISTORY"; curl -s --max-time 60 "$B/limits"; echo
           echo ok > yt.png
       - uses: actions/upload-artifact@v4
         with:

@@ -4,11 +4,14 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "prep": "node scripts/prep-ff.mjs",
     "deploy": "wrangler deploy",
     "check": "wrangler deploy --dry-run --outdir dist"
   },
   "dependencies": {
-    "@cloudflare/puppeteer": "^2.0.1"
+    "@cloudflare/puppeteer": "^2.0.1",
+    "@ffmpeg/core": "0.12.10",
+    "@ffmpeg/ffmpeg": "0.12.10"
   },
   "devDependencies": {
     "wrangler": "^4.166.0"

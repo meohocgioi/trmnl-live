@@ -44,6 +44,7 @@ async function checkAll(ids, env, st) {
  * opts.force     : bỏ qua interval
  * opts.only      : chỉ kiểm tra 1 id
  * opts.forceShot : chụp dù đã vượt quota tự đặt
+ * opts.origin    : địa chỉ công khai của Worker (mặc định đọc từ KV 'origin')
  */
 export async function runCheck(env, opts = {}) {
   const { force = false, only = null, forceShot = false, jit = false } = opts;
@@ -139,7 +140,8 @@ export async function runCheck(env, opts = {}) {
   for (const { id, info } of live) {
     const { plat, liveUrl } = idInfo(id);
     if (plat === 'tt' && canBrowser) {
-      targets.push({ id, url: liveUrl, cookie: env.TIKTOK_COOKIE, domain: '.tiktok.com' });
+      // stream: lấy khung hình từ chính luồng video trang đang tải (không cần trình duyệt phát được video)
+      targets.push({ id, url: liveUrl, cookie: env.TIKTOK_COOKIE, domain: '.tiktok.com', stream: true });
     } else if (plat === 'yt' && canBrowser && info.videoId) {
       // Chụp khung hình đang phát từ trình phát YouTube (không phải ảnh bìa)
       targets.push({
@@ -155,10 +157,11 @@ export async function runCheck(env, opts = {}) {
   let shots = {};
   for (const t of targets) if (st.users[t.id]) st.users[t.id].shotTriedAt = now;
   if (targets.length) {
-    const r = await screenshotTargets(env, targets);
+    const origin = opts.origin || (await env.KV.get('origin'));
+    const r = await screenshotTargets(env, targets, { origin });
     st.budget.ms += r.ms;
     shots = r.results;
-    if (Object.values(shots).some((x) => x.png)) {
+    if (Object.values(shots).some((x) => x.img)) {
       st.budget.lastShotAt = now;
       st.budget.avgSec = Math.round(((st.budget.avgSec || 18) * 0.7 + (r.ms / 1000) * 0.3) * 10) / 10;
     }
@@ -168,20 +171,22 @@ export async function runCheck(env, opts = {}) {
     const u = st.users[id];
     const { plat } = idInfo(id);
     const r = shots[id];
-    if (r && r.png) {
-      await putImage(env, 'shot:' + id, r.png, 'image/png');
-      const sz = imgSize(r.png);
-      u.shotW = sz?.w || null;
-      u.shotH = sz?.h || null;
+    if (r && r.img) {
+      await putImage(env, 'shot:' + id, r.img, r.type || 'image/png');
+      const sz = imgSize(r.img);
+      u.shotW = sz?.w || r.w || null;
+      u.shotH = sz?.h || r.h || null;
       u.shotAt = now;
       u.shotKind = 'screen';
+      u.shotVia = r.via || null;
       u.shotError = null;
       continue;
     }
-    // Không chụp được (trình duyệt bận / lỗi) mà vẫn còn ảnh chụp THẬT của phiên live này → giữ ảnh đó,
-    // không thay bằng ảnh bìa phòng live (ảnh bìa thường là hình streamer tự đặt, khác màn hình live)
-    if (plat !== 'yt' && cfg.shotMode === 'screen' && u.shotKind === 'screen' && u.shotAt &&
-        (!u.liveSince || u.shotAt >= u.liveSince)) {
+    // Không chụp được (trình duyệt bận / lỗi / bị chặn) mà vẫn còn ảnh chụp THẬT của phiên live này → giữ ảnh đó,
+    // không thay bằng ảnh bìa (ảnh bìa là hình streamer tự đặt, khác màn hình live).
+    // YouTube: chỉ giữ tối đa 30 phút, sau đó chuyển sang thumbnail.
+    if (cfg.shotMode === 'screen' && u.shotKind === 'screen' && u.shotAt &&
+        (!u.liveSince || u.shotAt >= u.liveSince) && (plat !== 'yt' || now - u.shotAt < 30 * 60000)) {
       u.shotError = r?.error ? `${r.error} — giữ ảnh chụp lúc ${fmtTime(u.shotAt)}` : null;
       continue;
     }
@@ -201,7 +206,7 @@ export async function runCheck(env, opts = {}) {
       u.shotAt = now;
       u.shotKind = plat === 'yt' ? 'thumb' : 'cover';
     }
-    if (plat === 'yt') u.shotError = r?.error ? `chụp trình phát lỗi (${r.error}), dùng thumbnail` : ok ? null : 'không lấy được thumbnail live';
+    if (plat === 'yt') u.shotError = r?.error ? `${r.blocked ? r.error : `chụp trình phát lỗi (${r.error})`} — đang dùng thumbnail` : ok ? null : 'không lấy được thumbnail live';
     else if (cfg.shotMode === 'cover') u.shotError = null;
     else u.shotError = r?.error || (env.BROWSER ? (canBrowser ? 'không có link video' : 'chưa tới lượt chụp / hết quota trình duyệt') : 'chưa bật Browser Rendering');
   }

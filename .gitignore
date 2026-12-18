@@ -3,3 +3,10 @@ dist/
 .wrangler/
 deploy.log
 .dev.vars
+
+# Sinh ra bởi scripts/prep-ff.mjs (lấy từ node_modules)
+public/ff/ffmpeg.js
+public/ff/814.ffmpeg.js
+public/ff/ffmpeg-core.js
+public/ff/core-*.wasm
+public/ff/core.json
