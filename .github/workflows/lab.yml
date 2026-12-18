@@ -18,17 +18,21 @@ jobs:
       - name: Chuẩn bị trang giải mã /ff/
         run: node scripts/prep-ff.mjs
       - name: Deploy lab worker
-        run: npx wrangler deploy --config lab/wrangler.toml
+        run: npx wrangler deploy --config lab/wrangler.toml --var LABV:$GITHUB_SHA
       - name: Test
         run: |
-          sleep 8
           B=https://trmnl-live-lab.meohocgioi.workers.dev
           q() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
+          for i in $(seq 1 30); do [ "$(curl -s --max-time 10 $B/v)" = "$GITHUB_SHA" ] && break; sleep 3; done; echo "lab version: $(curl -s $B/v)"
           for ID in tt-embechiiu_ tt-quakhu.cuaanh; do
             echo "=== RUNCHECK $ID"; curl -s --max-time 150 "$B/runcheck?id=$ID"; echo
           done
-          echo "=== SHOT YT"; curl -s --max-time 150 "$B/shot?key=lab:shot:yt&url=$(q "https://www.youtube.com/watch?v=jfKfPfyJRdk")"; echo
-          echo "=== DIAG YT"; curl -s --max-time 150 "$B/diag?key=lab:diag:yt&w=8000&url=$(q "https://www.youtube.com/watch?v=jfKfPfyJRdk")" | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps({'videoOk':d.get('videoOk'),'vids':d.get('vids'),'text':(d.get('page') or {}).get('text','')[:500] if isinstance(d.get('page'),dict) else d.get('page'),'failed':d.get('failed',[])[:4]}, ensure_ascii=False, indent=1))"
+          VID=""
+          for H in LofiGirl aljazeeraenglish SkyNews; do
+            VID=$(curl -s --max-time 60 "$B/yt?h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null); [ -n "$VID" ] && { echo "YT live: $H $VID"; break; }
+          done
+          echo "=== SHOT YT $VID"; curl -s --max-time 150 "$B/shot?key=lab:shot:yt&url=$(q "https://www.youtube.com/watch?v=$VID")"; echo
+          echo "=== DIAG YT"; curl -s --max-time 150 "$B/diag?key=lab:diag:yt&w=8000&url=$(q "https://www.youtube.com/watch?v=$VID")" | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps({'videoOk':d.get('videoOk'),'vids':d.get('vids'),'text':(d.get('page') or {}).get('text','')[:400] if isinstance(d.get('page'),dict) else d.get('page')}, ensure_ascii=False))"
           echo ok > yt.png
       - uses: actions/upload-artifact@v4
         with:

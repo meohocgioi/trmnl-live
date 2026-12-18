@@ -41,6 +41,7 @@ export default {
 
 async function run(req, env) {
   const url0 = new URL(req.url);
+  if (url0.pathname === '/v') return new Response(env.LABV || '');
   if (url0.pathname === '/limits') {
     const out = {};
     for (const k of ['limits', 'sessions', 'history']) {
