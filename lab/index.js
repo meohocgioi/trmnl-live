@@ -282,6 +282,88 @@ async function run(req, env) {
     }
     return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
+  // YouTube: trang không kèm HLS/DASH nhưng mỗi định dạng có link luồng riêng → thử tải phần đầu đoạn mới nhất của bản H.264 ~480p
+  // và giải mã 1 khung hình. Bị hỏi "not a bot" (trước/trong/sau) thì dừng và bỏ kết quả.
+  if (url0.pathname === '/ytseg') {
+    const id = url0.searchParams.get('v');
+    const key = url0.searchParams.get('key') || 'lab:ytseg';
+    const out = { id };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const t0 = Date.now();
+    const browser = await puppeteer.launch(env.BROWSER);
+    try {
+      const page = await browser.newPage();
+      await page.setUserAgent(UA);
+      await page.setViewport({ width: 1280, height: 900 });
+      await page.setCookie({ name: 'SOCS', value: 'CAI', domain: '.youtube.com', path: '/' }, { name: 'CONSENT', value: 'YES+1', domain: '.youtube.com', path: '/' });
+      const dpP = (async () => { const p = await browser.newPage(); await p.goto(url0.origin + '/ff/', { waitUntil: 'load', timeout: 20000 }); p.evaluate(() => window.ffWarm()).catch(() => {}); return p; })();
+      dpP.catch(() => {});
+      await page.goto(`https://www.youtube.com/watch?v=${id}`, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      const isBot = () => page.evaluate(() => /confirm you.{0,3}re not a bot/i.test((document.body && document.body.innerText) || '')).catch(() => false);
+      out.state = await page.waitForFunction(() => {
+        if ([...document.querySelectorAll('video')].some((v) => v.videoWidth > 0 && v.readyState >= 2)) return 'ok';
+        const t = (document.body && document.body.innerText) || '';
+        if (/confirm you.{0,3}re not a bot/i.test(t)) return 'bot';
+        if (/your browser can.{0,3}t play this video/i.test(t)) return 'noplay';
+        return false;
+      }, { timeout: 9000, polling: 500 }).then((h) => h.jsonValue()).catch(() => null);
+      if (out.state !== 'bot') { await sleep(1500); if (await isBot()) out.state = 'bot'; }
+      if (out.state !== 'bot') {
+        const got = await page.evaluate(async (wantH, maxBytes, ms) => {
+          const res = {};
+          const pr = window.ytInitialPlayerResponse;
+          const fm = ((pr && pr.streamingData && pr.streamingData.adaptiveFormats) || []).filter((x) => x.url && /^video\/mp4/.test(x.mimeType || '') && /avc1/.test(x.mimeType || '') && x.height);
+          if (!fm.length) { res.err = 'no avc1 format with url'; return res; }
+          fm.sort((a, b) => Math.abs(a.height - wantH) - Math.abs(b.height - wantH));
+          const f0 = fm[0];
+          res.itag = f0.itag; res.height = f0.height; res.mime = f0.mimeType;
+          const u = new URL(f0.url);
+          res.host = u.host.replace(/^[^.]+/, 'rr*'); res.params = [...u.searchParams.keys()].join(',');
+          const ctl = new AbortController();
+          const tm = setTimeout(() => ctl.abort(), ms);
+          const t1 = performance.now();
+          try {
+            const r = await fetch(f0.url, { signal: ctl.signal });
+            res.status = r.status; res.type = r.headers.get('content-type'); res.len = r.headers.get('content-length');
+            res.head = {}; for (const h of ['x-head-seqnum', 'x-sequence-num', 'x-head-time-millis', 'x-walltime-ms']) res.head[h] = r.headers.get(h);
+            if (r.ok && r.body) {
+              const rd = r.body.getReader(); const parts = []; let n = 0;
+              while (n < maxBytes) { const { done, value } = await rd.read(); if (done) break; parts.push(value); n += value.length; }
+              try { await rd.cancel(); } catch {}
+              const all = new Uint8Array(n); let o = 0; for (const c of parts) { all.set(c, o); o += c.length; }
+              res.n = n;
+              // các hộp MP4 ở đầu đoạn (ftyp/moov/moof/mdat…) để biết đoạn có tự chứa phần khởi tạo không
+              const boxes = []; let p = 0;
+              while (p + 8 <= all.length && boxes.length < 12) {
+                const size = ((all[p] << 24) | (all[p + 1] << 16) | (all[p + 2] << 8) | all[p + 3]) >>> 0;
+                const type = String.fromCharCode(all[p + 4], all[p + 5], all[p + 6], all[p + 7]);
+                if (!/^[a-zA-Z0-9 ]{4}$/.test(type) || size < 8) { boxes.push('?' + [...all.slice(p, p + 8)].map((b) => b.toString(16).padStart(2, '0')).join('')); break; }
+                boxes.push(type + ':' + size); p += size;
+              }
+              res.boxes = boxes;
+              let s2 = ''; for (let i = 0; i < all.length; i += 0x8000) s2 += String.fromCharCode.apply(null, all.subarray(i, i + 0x8000));
+              res.b64 = btoa(s2);
+            }
+          } catch (e) { res.err = String((e && e.message) || e).slice(0, 160); } finally { clearTimeout(tm); res.ms = Math.round(performance.now() - t1); }
+          return res;
+        }, 480, 600000, 9000).catch((e) => ({ err: e.message }));
+        const { b64, ...rest } = got || {};
+        out.seg = rest;
+        if (await isBot()) { out.state = 'bot'; out.note = 'bang not-a-bot hien sau khi tai → bo ket qua'; }
+        else if (b64) {
+          const dp = await dpP;
+          const r = await dp.evaluate((x, o) => window.decodeFrame(x, o), b64, { ext: 'mp4', max: 1280 }).catch((e) => ({ ok: false, err: e.message }));
+          const { jpg, ...dr } = r || {};
+          out.dec = dr;
+          if (jpg) await env.KV.put(key, Uint8Array.from(atob(jpg), (c) => c.charCodeAt(0)), { expirationTtl: 86400 });
+        }
+      }
+    } finally {
+      await browser.close().catch(() => {});
+    }
+    out.ms = Date.now() - t0; out.key = key;
+    return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
   if (url0.pathname === '/shot') {
     const target = url0.searchParams.get('url');
     // Chạy đúng đoạn mã của bot chính (src/shot.js) với 1 trang live
