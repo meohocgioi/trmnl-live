@@ -164,6 +164,8 @@ export async function runCheck(env, opts = {}) {
     const r = await screenshotTargets(env, targets, { origin });
     st.budget.ms += r.ms;
     shots = r.results;
+    // Ghi log (Workers Logs giữ 7 ngày) để sau này biết lượt nào lấy được hình, lượt nào lỗi gì
+    console.log('shots', JSON.stringify(Object.fromEntries(Object.entries(shots).map(([k, x]) => [k, x.img ? `${x.via} ${x.img.length}B` : x.error]))), `${r.ms}ms`);
     if (Object.values(shots).some((x) => x.img)) {
       st.budget.lastShotAt = now;
       st.budget.avgSec = Math.round(((st.budget.avgSec || 18) * 0.7 + (r.ms / 1000) * 0.3) * 10) / 10;

@@ -46,7 +46,7 @@ async function sendPhotoBytes(env, chatId, value, type, caption, kb) {
   fd.append('caption', caption);
   fd.append('parse_mode', 'HTML');
   if (kb) fd.append('reply_markup', JSON.stringify({ inline_keyboard: kb }));
-  fd.append('photo', new Blob([value], { type: type || 'image/png' }), 'live.png');
+  fd.append('photo', new Blob([value], { type: type || 'image/png' }), type === 'image/jpeg' ? 'live.jpg' : 'live.png');
   const r = await fetch(API(env, 'sendPhoto'), { method: 'POST', body: fd });
   return r.ok;
 }

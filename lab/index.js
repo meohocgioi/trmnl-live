@@ -157,6 +157,46 @@ async function run(req, env) {
     delete u.avatar;
     return new Response(JSON.stringify({ user: u, budget: r.st.budget, img: img.value ? { bytes: img.value.byteLength, meta: img.metadata } : null }, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
+  // Xem dữ liệu trang live TikTok: link luồng nằm ở đâu (đường dẫn JSON) và trang tự tải luồng nào
+  if (url0.pathname === '/ttstate') {
+    const u = url0.searchParams.get('u');
+    const out = { u };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const browser = await puppeteer.launch(env.BROWSER);
+    try {
+      const page = await browser.newPage();
+      await page.setUserAgent(UA);
+      await page.setViewport({ width: 1280, height: 900 });
+      const net = [];
+      page.on('response', (r) => { const x = r.url(); if (/\.flv(\?|$)/.test(x)) net.push(`${r.status()} +${Date.now() - t0}ms ${x.split('?')[0].slice(0, 110)}`); });
+      const t0 = Date.now();
+      await page.goto(`https://www.tiktok.com/@${u}/live`, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      await sleep(7000);
+      out.net = net;
+      out.state = await page.evaluate(() => {
+        const res = { scripts: [], flv: [] };
+        const short = (x) => x.split('?')[0].slice(0, 100);
+        const walk = (v, path, depth) => {
+          if (depth > 16 || res.flv.length > 40) return;
+          if (typeof v === 'string') {
+            if (/^https?:\/\/[^\s"]+\.flv(\?|$)/.test(v)) res.flv.push(path + ' = ' + short(v));
+            else if (v.length > 20 && v.length < 300000 && (v[0] === '{' || v[0] === '[') && v.includes('.flv')) { try { walk(JSON.parse(v), path + '<json>', depth + 1); } catch {} }
+          } else if (v && typeof v === 'object') { for (const k in v) walk(v[k], path + '.' + k, depth + 1); }
+        };
+        for (const s of document.querySelectorAll('script[type="application/json"], script#SIGI_STATE')) {
+          const t = s.textContent || '';
+          let keys = null;
+          try { const j = JSON.parse(t); keys = Object.keys(j).slice(0, 30); if (t.includes('.flv')) walk(j, '#' + (s.id || '?'), 0); } catch {}
+          res.scripts.push({ id: s.id, len: t.length, hasFlv: t.includes('.flv'), keys });
+        }
+        res.videos = document.querySelectorAll('video').length;
+        return res;
+      }).catch((e) => 'ERR ' + e.message);
+    } finally {
+      await browser.close().catch(() => {});
+    }
+    return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
   if (url0.pathname === '/shot') {
     const target = url0.searchParams.get('url');
     // Chạy đúng đoạn mã của bot chính (src/shot.js) với 1 trang live
