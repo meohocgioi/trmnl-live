@@ -43,6 +43,7 @@ Markup: dán nội dung file [`trmnl/full.liquid`](trmnl/full.liquid).
 
 - TikTok: lấy 1 khung hình từ chính luồng video mà trang live đang tải (xem "Cách lấy hình" bên dưới); dự phòng ảnh cover.
 - YouTube: chụp trình phát nếu trang phát được trong trình duyệt của bot; nếu YouTube chặn ("Sign in to confirm you're not a bot") hoặc báo không phát được thì dùng thumbnail live và nghỉ thử 30 phút.
+  Đã thử (12/2026) đọc thẳng luồng YouTube từ dữ liệu trang xem: trang không kèm link HLS/DASH, link từng định dạng thì YouTube trả 403, nên không dùng. Bot không tìm cách vượt lớp kiểm tra bot của YouTube.
 - Facebook (thử nghiệm): cần `FACEBOOK_COOKIE`.
 
 ## Cách lấy hình

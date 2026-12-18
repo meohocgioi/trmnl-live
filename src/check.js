@@ -152,7 +152,6 @@ export async function runCheck(env, opts = {}) {
         url: `https://www.youtube.com/watch?v=${info.videoId}`,
         cookie: 'SOCS=CAI; CONSENT=YES+1',
         domain: '.youtube.com',
-        hls: true, // trang không phát được nhưng không bị hỏi "not a bot" → lấy hình từ luồng HLS trong dữ liệu trang
       });
     } else if (plat === 'fb' && canBrowser && info.videoUrl) {
       targets.push({ id, url: info.videoUrl, cookie: env.FACEBOOK_COOKIE, domain: '.facebook.com' });
