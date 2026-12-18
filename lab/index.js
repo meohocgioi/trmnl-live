@@ -215,6 +215,73 @@ async function run(req, env) {
     }));
     return new Response(JSON.stringify({ id, now: new Date().toISOString(), thumbs }, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
+  // YouTube: dữ liệu trang xem có kèm link luồng nào không (HLS / DASH / link từng định dạng)? Bị hỏi "not a bot" thì dừng.
+  if (url0.pathname === '/ytdata') {
+    const id = url0.searchParams.get('v');
+    const out = { id };
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const browser = await puppeteer.launch(env.BROWSER);
+    try {
+      const page = await browser.newPage();
+      await page.setUserAgent(UA);
+      await page.setViewport({ width: 1280, height: 900 });
+      await page.setCookie({ name: 'SOCS', value: 'CAI', domain: '.youtube.com', path: '/' }, { name: 'CONSENT', value: 'YES+1', domain: '.youtube.com', path: '/' });
+      await page.goto(`https://www.youtube.com/watch?v=${id}`, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      const isBot = () => page.evaluate(() => /confirm you.{0,3}re not a bot/i.test((document.body && document.body.innerText) || '')).catch(() => false);
+      out.state = await page.waitForFunction(() => {
+        if ([...document.querySelectorAll('video')].some((v) => v.videoWidth > 0 && v.readyState >= 2)) return 'ok';
+        const t = (document.body && document.body.innerText) || '';
+        if (/confirm you.{0,3}re not a bot/i.test(t)) return 'bot';
+        if (/your browser can.{0,3}t play this video/i.test(t)) return 'noplay';
+        return false;
+      }, { timeout: 9000, polling: 500 }).then((h) => h.jsonValue()).catch(() => null);
+      if (out.state !== 'bot') { await sleep(1500); if (await isBot()) out.state = 'bot'; }
+      if (out.state !== 'bot') {
+        out.data = await page.evaluate(() => {
+          const pr = window.ytInitialPlayerResponse;
+          if (!pr) return null;
+          const sd = pr.streamingData || {};
+          const fm = sd.adaptiveFormats || [];
+          return {
+            status: pr.playabilityStatus && pr.playabilityStatus.status,
+            keys: Object.keys(sd),
+            hls: !!sd.hlsManifestUrl, dash: !!sd.dashManifestUrl, sabr: !!sd.serverAbrStreamingUrl,
+            nAdaptive: fm.length, nWithUrl: fm.filter((x) => x.url).length, nCipher: fm.filter((x) => x.signatureCipher || x.cipher).length,
+            formats: fm.slice(0, 14).map((x) => `${x.itag} ${String(x.mimeType || '').slice(0, 36)} ${x.height || ''} ${x.url ? 'url' : x.signatureCipher ? 'cipher' : 'none'}`),
+            nFormats: (sd.formats || []).length,
+          };
+        }).catch((e) => 'ERR ' + e.message);
+        if (out.data && out.data.dash) {
+          out.mpd = await page.evaluate(async (ms) => {
+            const u = window.ytInitialPlayerResponse.streamingData.dashManifestUrl;
+            const ctl = new AbortController();
+            const tm = setTimeout(() => ctl.abort(), ms);
+            try {
+              const r = await fetch(u, { signal: ctl.signal });
+              const t = await r.text();
+              const doc = new DOMParser().parseFromString(t, 'application/xml');
+              const count = (n) => doc.getElementsByTagName(n).length;
+              const attrs = (e) => (e ? Object.fromEntries([...e.attributes].map((a) => [a.name, a.value.replace(/^https?:\/\/[^/]+/, 'https://HOST').slice(0, 70)])) : null);
+              const segs = doc.getElementsByTagName('SegmentURL');
+              const base = doc.getElementsByTagName('BaseURL')[0];
+              return {
+                status: r.status, len: t.length, root: attrs(doc.documentElement),
+                counts: { AdaptationSet: count('AdaptationSet'), Representation: count('Representation'), BaseURL: count('BaseURL'), SegmentTemplate: count('SegmentTemplate'), SegmentList: count('SegmentList'), SegmentURL: count('SegmentURL'), S: count('S'), Initialization: count('Initialization') },
+                reps: [...doc.getElementsByTagName('Representation')].slice(0, 16).map((e) => `${e.getAttribute('id')} ${e.getAttribute('codecs')} ${e.getAttribute('height') || ''}`),
+                segTemplate: attrs(doc.getElementsByTagName('SegmentTemplate')[0]), segList: attrs(doc.getElementsByTagName('SegmentList')[0]),
+                baseSample: base ? base.textContent.replace(/^https?:\/\/[^/]+/, 'https://HOST').slice(0, 60) : null,
+                lastSeg: attrs(segs[segs.length - 1]), init: attrs(doc.getElementsByTagName('Initialization')[0]),
+              };
+            } catch (e) { return { err: String((e && e.message) || e) }; } finally { clearTimeout(tm); }
+          }, 8000).catch((e) => ({ err: e.message }));
+          if (await isBot()) { out.state = 'bot'; delete out.mpd; }
+        }
+      }
+    } finally {
+      await browser.close().catch(() => {});
+    }
+    return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
   if (url0.pathname === '/shot') {
     const target = url0.searchParams.get('url');
     // Chạy đúng đoạn mã của bot chính (src/shot.js) với 1 trang live

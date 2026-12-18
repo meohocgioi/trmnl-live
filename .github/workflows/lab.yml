@@ -27,17 +27,16 @@ jobs:
         run: |
           B=https://trmnl-live-lab.meohocgioi.workers.dev
           K="k=$LABKEY"
-          q() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
           call() { for n in 1 2 3 4 5 6 7 8; do R=$(curl -s --max-time 150 "$1"); [ "$R" != "locked" ] && break; sleep 4; done; printf '%s' "$R"; }
           for i in $(seq 1 30); do [ "$(curl -s --max-time 10 $B/v)" = "$GITHUB_SHA" ] && break; sleep 3; done; echo "lab version: $(curl -s $B/v)"
           sleep 8
-          # YouTube: thử lấy hình từ luồng HLS trong dữ liệu trang xem, với các kênh đang live (mỗi kênh 2 lượt)
+          # YouTube: dữ liệu trang xem của kênh đang live có kèm link luồng nào không
           N=0
           for H in ${HANDLES:-SkyNews aljazeeraenglish LofiGirl ABCNews NBCNews DWNews}; do
             VID=$(call "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null)
             [ -z "$VID" ] && { echo "YT $H: khong live"; continue; }
             for T in 1 2; do
-              echo "=== SHOT YT $H $VID #$T"; call "$B/shot?$K&key=lab:shot:yt:$H:$T&url=$(q "https://www.youtube.com/watch?v=$VID")"; echo
+              echo "=== YTDATA $H $VID #$T"; call "$B/ytdata?$K&v=$VID"; echo
               sleep 3
             done
             N=$((N+1)); [ $N -ge 3 ] && break
