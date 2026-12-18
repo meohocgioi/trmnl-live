@@ -112,11 +112,14 @@ async function streamShot(page, flvs, getDecoder) {
     for (const u of more) if (!cands.includes(u)) cands.push(u);
   }
   let lastErr = 'không lấy được luồng';
+  let empty = 0;
   for (const url of cands.slice(0, 3)) {
     // 2) tải phần đầu luồng ngay trong trang (đúng luồng trang đang dùng)
     const got = await page.evaluate(GRAB, url, 700000, 4000).catch((e) => ({ err: e.message }));
     if (!got || !(got.n > 20000)) {
-      lastErr = `không tải được luồng (${(got && (got.err || got.status)) || 'rỗng'})`;
+      const why = got && got.status === 404 ? 'luồng đã đóng — có thể vừa hết live' : got && /abort/i.test(got.err || '') ? 'luồng không trả dữ liệu' : (got && (got.err || got.status)) || 'rỗng';
+      lastErr = `không tải được luồng (${why})`;
+      if (++empty >= 2) break; // các bản hd/sd của cùng 1 luồng thường hỏng cùng nhau
       continue;
     }
     // 3) giải mã 1 khung hình ở trang /ff/
@@ -140,8 +143,8 @@ async function pageShot(page) {
       () => {
         if ([...document.querySelectorAll('video')].some((v) => v.videoWidth > 0 && v.readyState >= 2)) return 'ok';
         // YouTube chặn trình duyệt chạy từ máy chủ: "Sign in to confirm you're not a bot"
-        const t = (document.querySelector('#player, #movie_player, ytd-watch-flexy') || document.body || {}).innerText || '';
-        if (/confirm you.?re not a bot/i.test(t)) return 'bot';
+        const t = (document.body && document.body.innerText) || '';
+        if (/confirm you.{0,3}re not a bot/i.test(t)) return 'bot';
         return false;
       },
       { timeout: 15000, polling: 500 },

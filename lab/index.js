@@ -2,6 +2,7 @@
 import puppeteer from '@cloudflare/puppeteer';
 import { checkLive as ytCheck } from '../src/youtube.js';
 import { screenshotTargets } from '../src/shot.js';
+import { runCheck } from '../src/check.js';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 function strs(b) {
@@ -130,6 +131,28 @@ async function run(req, env) {
     }
     out.ms = Date.now() - t0;
     return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
+  // Chạy thử nguyên vòng kiểm tra của bot chính (src/check.js) nhưng ghi vào vùng KV riêng "labrun:" → không đụng dữ liệu thật
+  if (url0.pathname === '/runcheck') {
+    const id = url0.searchParams.get('id');
+    const pre = 'labrun:';
+    const kv = env.KV;
+    const senv = {
+      BROWSER: env.BROWSER,
+      KV: {
+        get: (k, ...a) => kv.get(pre + k, ...a),
+        put: (k, v, o = {}) => kv.put(pre + k, v, { ...o, expirationTtl: 86400 }),
+        delete: (k) => kv.delete(pre + k),
+        getWithMetadata: (k, ...a) => kv.getWithMetadata(pre + k, ...a),
+      },
+    };
+    await senv.KV.put('config', JSON.stringify({ users: [id], intervalMin: 10, shotMode: 'screen', notify: false, plan: 'paid', browserDailySec: 2400, flags: {} }));
+    await senv.KV.delete('state');
+    const r = await runCheck(senv, { force: true, forceShot: true, origin: url0.origin });
+    const u = r.st.users[id] || {};
+    const img = await senv.KV.getWithMetadata('img:shot:' + id, 'arrayBuffer');
+    delete u.avatar;
+    return new Response(JSON.stringify({ user: u, budget: r.st.budget, img: img.value ? { bytes: img.value.byteLength, meta: img.metadata } : null }, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
   if (url0.pathname === '/shot') {
     const target = url0.searchParams.get('url');

@@ -24,14 +24,11 @@ jobs:
           sleep 8
           B=https://trmnl-live-lab.meohocgioi.workers.dev
           q() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
-          echo "=== FF"; curl -s -o /dev/null -w "page %{http_code} %{size_download}B\n" "$B/ff/"; curl -s -o /dev/null -w "core-0 %{http_code} %{size_download}B %{time_total}s\n" "$B/ff/core-0.wasm"; curl -s "$B/ff/core.json"; echo
-          for U in ducnguyen37999 quakhu.cuaanh bacgau1989 embechiiu_; do
-            echo "=== SHOT TT $U"; curl -s --max-time 150 "$B/shot?key=lab:shot:tt:$U&url=$(q "https://www.tiktok.com/@$U/live")"; echo
+          for ID in tt-embechiiu_ tt-quakhu.cuaanh; do
+            echo "=== RUNCHECK $ID"; curl -s --max-time 150 "$B/runcheck?id=$ID"; echo
           done
-          echo "=== YT CHECK"; curl -s --max-time 60 "$B/yt?h=tructiepgame-official" | tee yt.json | head -c 300; echo
-          VID=$(python3 -c "import json;print(json.load(open('yt.json')).get('videoId') or 'jfKfPfyJRdk')" 2>/dev/null || echo jfKfPfyJRdk)
-          echo "=== SHOT YT $VID"; curl -s --max-time 150 "$B/shot?key=lab:shot:yt&url=$(q "https://www.youtube.com/watch?v=$VID")"; echo
-          echo "=== HISTORY"; curl -s --max-time 60 "$B/limits"; echo
+          echo "=== SHOT YT"; curl -s --max-time 150 "$B/shot?key=lab:shot:yt&url=$(q "https://www.youtube.com/watch?v=jfKfPfyJRdk")"; echo
+          echo "=== DIAG YT"; curl -s --max-time 150 "$B/diag?key=lab:diag:yt&w=8000&url=$(q "https://www.youtube.com/watch?v=jfKfPfyJRdk")" | python3 -c "import json,sys; d=json.load(sys.stdin); print(json.dumps({'videoOk':d.get('videoOk'),'vids':d.get('vids'),'text':(d.get('page') or {}).get('text','')[:500] if isinstance(d.get('page'),dict) else d.get('page'),'failed':d.get('failed',[])[:4]}, ensure_ascii=False, indent=1))"
           echo ok > yt.png
       - uses: actions/upload-artifact@v4
         with:
