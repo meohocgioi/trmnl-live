@@ -197,6 +197,24 @@ async function run(req, env) {
     }
     return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
+  // Ảnh công khai của YouTube (i.ytimg.com — cùng chỗ với thumbnail bot đang dùng): trong lúc live, ảnh nào là khung hình thật và có tự làm mới?
+  if (url0.pathname === '/ytthumbs') {
+    const id = url0.searchParams.get('v');
+    const names = ['maxresdefault_live', 'hq720_live', 'sddefault_live', 'hqdefault_live', 'mqdefault_live', 'default_live', 'maxresdefault', 'hq720', 'sddefault', 'hqdefault',
+      '0', '1', '2', '3', 'mq1', 'mq2', 'mq3', 'hq1', 'hq2', 'hq3', 'sd1', 'sd2', 'sd3', 'maxres1', 'maxres2', 'maxres3'];
+    const save = (url0.searchParams.get('save') || 'hqdefault_live,hqdefault,hq1,hq2,hq3').split(',');
+    const thumbs = {};
+    await Promise.all(names.map(async (n) => {
+      try {
+        const r = await fetch(`https://i.ytimg.com/vi/${id}/${n}.jpg`, { headers: { 'user-agent': UA } });
+        const b = new Uint8Array(await r.arrayBuffer());
+        const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-1', b))].slice(0, 4).map((x) => x.toString(16).padStart(2, '0')).join('');
+        thumbs[n] = `${r.status} ${b.length}B ${hash} etag=${r.headers.get('etag')} lm=${r.headers.get('last-modified')} cc=${r.headers.get('cache-control')} age=${r.headers.get('age')}`;
+        if (r.status === 200 && save.includes(n)) await env.KV.put(`lab:ytthumb:${id}:${n}`, b, { expirationTtl: 86400 });
+      } catch (e) { thumbs[n] = 'ERR ' + e.message; }
+    }));
+    return new Response(JSON.stringify({ id, now: new Date().toISOString(), thumbs }, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
   if (url0.pathname === '/shot') {
     const target = url0.searchParams.get('url');
     // Chạy đúng đoạn mã của bot chính (src/shot.js) với 1 trang live
