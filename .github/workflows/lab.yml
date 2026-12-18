@@ -20,10 +20,15 @@ jobs:
       - name: Test
         run: |
           sleep 8
-          curl -s "https://trmnl-live-lab.meohocgioi.workers.dev/limits"
-          U=$(python3 -c "import urllib.parse;print(urllib.parse.quote('https://www.tiktok.com/@quakhu.cuaanh/live',safe=''))")
-          curl -s -D h.txt -o yt.png --max-time 120 "https://trmnl-live-lab.meohocgioi.workers.dev/shot?save=1&url=$U"
-          file yt.png; grep -i "content-type\|x-ms" h.txt; head -c 300 yt.png | grep -a error || true
+          B=https://trmnl-live-lab.meohocgioi.workers.dev
+          q() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
+          echo "=== LIMITS"; curl -s --max-time 60 "$B/limits" | head -c 1500; echo
+          echo "=== YT CHECK"; curl -s --max-time 60 "$B/yt?h=tructiepgame-official" | tee yt.json | head -c 700; echo
+          VID=$(python3 -c "import json;print(json.load(open('yt.json')).get('videoId') or 'jfKfPfyJRdk')" 2>/dev/null || echo jfKfPfyJRdk)
+          echo "=== DIAG YT $VID"; curl -s --max-time 150 "$B/diag?key=lab:diag:yt&url=$(q "https://www.youtube.com/watch?v=$VID")"; echo
+          sleep 3
+          echo "=== DIAG TT"; curl -s --max-time 150 "$B/diag?key=lab:diag:tt&url=$(q "https://www.tiktok.com/@${TT:-ducnguyen37999}/live")"; echo
+          echo ok > yt.png
       - uses: actions/upload-artifact@v4
         with:
           name: shot

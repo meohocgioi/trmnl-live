@@ -48,6 +48,85 @@ async function run(req, env) {
     if (Array.isArray(out.history)) out.history = out.history.slice(0, 25);
     return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json' } });
   }
+  // Chẩn đoán: mở trang đúng như bot chính, báo lại trình duyệt thấy gì (video, chữ trên trang, lỗi) + ảnh chụp cả trang
+  if (url0.pathname === '/diag') {
+    const target = url0.searchParams.get('url');
+    const key = url0.searchParams.get('key') || 'lab:diag';
+    const waitMs = Number(url0.searchParams.get('w') || 15000);
+    const ua = url0.searchParams.get('ua');
+    const out = { target };
+    const t0 = Date.now();
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const browser = await puppeteer.launch(env.BROWSER);
+    try {
+      out.chrome = await browser.version().catch((e) => 'ERR ' + e.message);
+      const page = await browser.newPage();
+      out.uaDefault = await browser.userAgent().catch(() => null);
+      if (ua !== 'default') await page.setUserAgent(ua || UA);
+      await page.setViewport({ width: 1280, height: 900 });
+      if (/youtube\.com/.test(target)) await page.setCookie({ name: 'SOCS', value: 'CAI', domain: '.youtube.com', path: '/' }, { name: 'CONSENT', value: 'YES+1', domain: '.youtube.com', path: '/' });
+      const logs = [];
+      page.on('console', (m) => { if (logs.length < 25 && /error|warn/i.test(m.type())) logs.push(m.type() + ': ' + m.text().slice(0, 220)); });
+      page.on('pageerror', (e) => { if (logs.length < 25) logs.push('pageerror: ' + String(e.message).slice(0, 220)); });
+      const failed = [], media = [], status = {};
+      page.on('requestfailed', (r) => { if (failed.length < 20) failed.push((r.failure()?.errorText || '') + ' ' + r.url().slice(0, 130)); });
+      page.on('response', (r) => {
+        const u = r.url();
+        status[r.status()] = (status[r.status()] || 0) + 1;
+        if (/\.(flv|m3u8|mp4|m4s|ts)(\?|$)|videoplayback|pull-|webcast\/room|youtubei\/v1\/player|check_alive|api-live/.test(u) && media.length < 30) media.push(r.status() + ' ' + u.slice(0, 150));
+      });
+      let nav = 'ok';
+      try { await page.goto(target, { waitUntil: 'domcontentloaded', timeout: 25000 }); } catch (e) { nav = 'ERR ' + e.message; }
+      out.nav = nav; out.msNav = Date.now() - t0;
+      out.videoOk = await page
+        .waitForFunction(() => [...document.querySelectorAll('video')].some((v) => v.videoWidth > 0 && v.readyState >= 2), { timeout: waitMs, polling: 500 })
+        .then(() => true).catch(() => false);
+      out.msVideo = Date.now() - t0;
+      const snap = () => page.evaluate(() => [...document.querySelectorAll('video')].map((v) => {
+        const r = v.getBoundingClientRect();
+        return { src: (v.currentSrc || v.src || '').slice(0, 90), rs: v.readyState, ns: v.networkState, w: v.videoWidth, h: v.videoHeight, paused: v.paused, muted: v.muted, t: Math.round(v.currentTime * 10) / 10, err: v.error ? v.error.code + ' ' + v.error.message : null, rect: [r.left, r.top, r.width, r.height].map(Math.round) };
+      })).catch((e) => 'ERR ' + e.message);
+      out.vids = await snap();
+      out.page = await page.evaluate(() => {
+        const v = document.createElement('video');
+        const can = {};
+        const types = { h264: 'video/mp4; codecs="avc1.64001f"', aac: 'audio/mp4; codecs="mp4a.40.2"', vp9: 'video/webm; codecs="vp09.00.10.08"', av1: 'video/mp4; codecs="av01.0.05M.08"', hevc: 'video/mp4; codecs="hvc1.1.6.L93.B0"', opus: 'audio/webm; codecs="opus"' };
+        for (const k in types) can[k] = (v.canPlayType(types[k]) || 'no') + '/' + (window.MediaSource ? MediaSource.isTypeSupported(types[k]) : 'noMSE');
+        return {
+          url: location.href, title: document.title, can, ua: navigator.userAgent, webdriver: navigator.webdriver,
+          langs: navigator.languages, plat: navigator.platform, hw: navigator.hardwareConcurrency,
+          text: (document.body.innerText || '').replace(/\s+/g, ' ').slice(0, 1000),
+          dialogs: [...document.querySelectorAll('[role="dialog"],[aria-modal="true"]')].map((d) => (d.innerText || '').replace(/\s+/g, ' ').slice(0, 220)).slice(0, 4),
+          iframes: [...document.querySelectorAll('iframe')].map((f) => (f.src || '').slice(0, 110)).slice(0, 8),
+          ytErr: (document.querySelector('.ytp-error, #player-error-message-container, ytd-enforcement-message-view-model')?.innerText || '').replace(/\s+/g, ' ').slice(0, 300),
+        };
+      }).catch((e) => 'ERR ' + e.message);
+      const shot1 = await page.screenshot({ type: 'jpeg', quality: 55 }).catch(() => null);
+      if (shot1) await env.KV.put(key, shot1, { expirationTtl: 86400 });
+      // Thử bấm play (tắt tiếng) + click giữa trình phát xem có phải bị chặn tự phát không
+      out.playTry = await page.evaluate(async () => {
+        const res = [];
+        for (const v of document.querySelectorAll('video')) {
+          try { v.muted = true; await v.play(); res.push('ok'); } catch (e) { res.push(String(e.name + ': ' + e.message).slice(0, 140)); }
+        }
+        return res;
+      }).catch((e) => 'ERR ' + e.message);
+      await sleep(4000);
+      out.afterPlay = await snap();
+      if (!out.videoOk) {
+        await page.mouse.click(520, 400).catch(() => {});
+        await sleep(4000);
+        out.afterClick = await snap();
+        const shot2 = await page.screenshot({ type: 'jpeg', quality: 55 }).catch(() => null);
+        if (shot2) await env.KV.put(key + ':2', shot2, { expirationTtl: 86400 });
+      }
+      out.logs = logs; out.failed = failed; out.media = media; out.status = status;
+    } finally {
+      await browser.close().catch(() => {});
+    }
+    out.ms = Date.now() - t0;
+    return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
   if (url0.pathname === '/shot') {
     const target = url0.searchParams.get('url');
     const r = await screenshotTargets(env, [{ id: 'x', url: target, cookie: 'SOCS=CAI; CONSENT=YES+1', domain: '.youtube.com' }]);
