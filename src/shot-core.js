@@ -41,18 +41,33 @@ const PRELOAD = `(() => {
   if (document.documentElement) add(); else document.addEventListener('DOMContentLoaded', add);
 })();`;
 
-// (chạy trong trang live) Tìm link luồng .flv trong dữ liệu trang — dự phòng khi không bắt được từ mạng
+// (chạy trong trang live) Link luồng H.264 của ĐÚNG phòng này, đọc từ dữ liệu trang TikTok gửi kèm:
+//   SIGI_STATE.LiveRoom.liveRoomUserInfo.liveRoom.streamData.pull_data.stream_data → data.<mức>.{main,backup}.flv
+// Bỏ "ao" (chỉ có tiếng) và hevcStreamData (H.265 — bộ giải mã chưa đọc được trong .flv).
+const ROOM_STREAMS = () => {
+  const urls = [];
+  const add = (u) => { if (u && typeof u === 'string' && /\.flv(\?|$)/.test(u) && !/only_audio=1/.test(u) && !urls.includes(u)) urls.push(u); };
+  try {
+    const room = JSON.parse(document.getElementById('SIGI_STATE').textContent).LiveRoom.liveRoomUserInfo.liveRoom;
+    const d = JSON.parse(room.streamData.pull_data.stream_data).data || {};
+    const order = ['hd', 'sd', 'uhd', 'ld', 'origin', ...Object.keys(d)].filter((q, i, a) => q !== 'ao' && a.indexOf(q) === i);
+    for (const q of order) { add(d[q] && d[q].main && d[q].main.flv); add(d[q] && d[q].backup && d[q].backup.flv); }
+  } catch {}
+  return urls;
+};
+
+// (chạy trong trang live) Dò chung mọi link .flv trong dữ liệu trang — dự phòng khi TikTok đổi cấu trúc dữ liệu
 const FIND_FLV = () => {
   const urls = [];
   const walk = (v, depth) => {
     if (depth > 14 || urls.length > 12) return;
     if (typeof v === 'string') {
-      if (/^https?:\/\/[^\s"]+\.flv(\?|$)/.test(v)) { if (!urls.includes(v)) urls.push(v); }
+      if (/^https?:\/\/[^\s"]+\.flv(\?|$)/.test(v)) { if (!/only_audio=1/.test(v) && !urls.includes(v)) urls.push(v); }
       else if (v.length > 20 && v.length < 300000 && (v[0] === '{' || v[0] === '[') && v.includes('.flv')) {
         try { walk(JSON.parse(v), depth + 1); } catch {}
       }
     } else if (v && typeof v === 'object') {
-      for (const k in v) walk(v[k], depth + 1);
+      for (const k in v) if (k !== 'ao' && k !== 'hevcStreamData') walk(v[k], depth + 1);
     }
   };
   for (const s of document.querySelectorAll('script[type="application/json"], script#SIGI_STATE')) {
@@ -60,7 +75,7 @@ const FIND_FLV = () => {
     if (!t.includes('.flv')) continue;
     try { walk(JSON.parse(t), 0); } catch {}
   }
-  // Ưu tiên bản H.264 độ nét vừa (hd/sd): nhẹ, bộ giải mã đọc được
+  // Ưu tiên bản độ nét vừa (hd/sd): nhẹ, đủ nét cho màn hình TRMNL
   const rank = (u) => (/_(hd|sd)\.flv/.test(u) ? 0 : /_(ld|uhd|or\d*)\.flv/.test(u) ? 1 : 2) + (/h265|hevc|bytevc1/i.test(u) ? 5 : 0);
   return urls.sort((a, b) => rank(a) - rank(b)).slice(0, 4);
 };
@@ -99,18 +114,16 @@ const GRAB = async (u, max, ms) => {
 
 // Cách "stream": lấy 1 khung hình từ luồng mà trang live đang tải
 async function streamShot(page, flvs, getDecoder) {
-  // 1) chờ trang tải link luồng (tối đa ~9s); sau 2s thì tìm thêm trong dữ liệu trang
+  // 1) link luồng của phòng: có sẵn trong dữ liệu trang ngay khi trang tải xong (không phải chờ).
+  //    Dự phòng: link luồng mà trang tự tải (sau 1,5s), rồi dò chung trong dữ liệu trang (sau 3s). Tối đa ~7s.
   let cands = [];
-  for (let i = 0; i < 36 && !cands.length; i++) {
-    if (flvs.length) cands = [...flvs];
-    else if (i >= 8 && i % 6 === 2) cands = (await page.evaluate(FIND_FLV).catch(() => [])) || [];
+  for (let i = 0; i < 28 && !cands.length; i++) {
+    cands = (await page.evaluate(ROOM_STREAMS).catch(() => [])) || [];
+    if (!cands.length && i >= 6 && flvs.length) cands = [...flvs];
+    if (!cands.length && i >= 12 && i % 6 === 0) cands = (await page.evaluate(FIND_FLV).catch(() => [])) || [];
     if (!cands.length) await sleep(250);
   }
   if (!cands.length) return { error: 'không thấy luồng video của phòng live' };
-  if (cands.length < 3) {
-    const more = (await page.evaluate(FIND_FLV).catch(() => [])) || [];
-    for (const u of more) if (!cands.includes(u)) cands.push(u);
-  }
   let lastErr = 'không lấy được luồng';
   let empty = 0;
   for (const url of cands.slice(0, 3)) {

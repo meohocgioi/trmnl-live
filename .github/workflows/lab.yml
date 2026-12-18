@@ -27,14 +27,20 @@ jobs:
         run: |
           B=https://trmnl-live-lab.meohocgioi.workers.dev
           K="k=$LABKEY"
+          q() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
           for i in $(seq 1 30); do [ "$(curl -s --max-time 10 $B/v)" = "$GITHUB_SHA" ] && break; sleep 3; done; echo "lab version: $(curl -s $B/v)"
-          sleep 5
-          # tìm 1 tài khoản đang live rồi xem dữ liệu trang của nó
+          sleep 5; echo "khong khoa: $(curl -s -o /dev/null -w '%{http_code}' "$B/limits")"
+          # Chạy nguyên vòng kiểm tra của bot (ghi vào vùng KV riêng) với từng tài khoản, dừng ở tài khoản đầu tiên đang live và lấy được hình
           for ID in ${IDS:-tt-cbsnews tt-embechiiu_ tt-ducnguyen37999 tt-quakhu.cuaanh tt-bacgau1989 tt-nbcnews tt-abcnews tt-skynews tt-aljazeeraenglish}; do
             curl -s --max-time 150 "$B/runcheck?$K&id=$ID" > rc.json
-            python3 -c "import json;d=json.load(open('rc.json'));u=d['user'];print('RUNCHECK','$ID',json.dumps({k:u.get(k) for k in ['live','source','shotKind','shotVia','shotW','shotH','shotError']},ensure_ascii=False),'budget',d.get('budget'))" || head -c 300 rc.json
-            if grep -q '"live": true' rc.json; then echo "=== TTSTATE ${ID#tt-}"; curl -s --max-time 150 "$B/ttstate?$K&u=${ID#tt-}"; echo; break; fi
+            python3 -c "import json;d=json.load(open('rc.json'));u=d['user'];print('RUNCHECK','$ID',json.dumps({k:u.get(k) for k in ['live','source','shotKind','shotVia','shotW','shotH','shotError']},ensure_ascii=False),'img',d.get('img'),'budget',d.get('budget'))" || head -c 300 rc.json
+            grep -q '"shotVia": "stream"' rc.json && break
           done
+          VID=""
+          for H in LofiGirl aljazeeraenglish SkyNews; do
+            VID=$(curl -s --max-time 60 "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null); [ -n "$VID" ] && { echo "YT live: $H $VID"; break; }
+          done
+          echo "=== SHOT YT $VID"; curl -s --max-time 150 "$B/shot?$K&key=lab:shot:yt&url=$(q "https://www.youtube.com/watch?v=$VID")"; echo
           echo ok > yt.png
       - uses: actions/upload-artifact@v4
         with:
