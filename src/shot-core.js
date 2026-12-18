@@ -5,6 +5,8 @@
 //    rồi giải mã 1 khung hình bằng phần mềm ở trang /ff/ (ffmpeg.wasm). Không cần trình duyệt phát được video
 //    → vẫn chạy khi trình duyệt Cloudflare không hỗ trợ H.264, và hình không bị popup che.
 //  - "page" (YouTube, Facebook, dự phòng cho TikTok): chờ video phát trong trang rồi chụp đúng khung video.
+//  - YouTube khi trang báo "trình duyệt không phát được": đọc luồng HLS có sẵn trong dữ liệu trang rồi giải mã như TikTok.
+//    Không bao giờ làm việc này khi YouTube hỏi "Sign in to confirm you're not a bot".
 import { UA } from './tiktok.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -149,26 +151,159 @@ async function streamShot(page, flvs, getDecoder) {
   return { error: lastErr };
 }
 
-// Cách "page": chờ video phát trong trang rồi chụp đúng khung video (ẩn popup/lớp phủ, cắt viền trơn)
-async function pageShot(page) {
-  const state = await page
+const BOT_MSG = 'YouTube chặn trình duyệt của bot (đòi đăng nhập để xác nhận không phải bot)';
+const NOPLAY_MSG = 'YouTube báo trình duyệt của bot không phát được video này';
+
+// Trang xem video đang ở trạng thái nào: 'ok' (video đang phát) | 'bot' (YouTube hỏi "not a bot")
+// | 'noplay' (YouTube báo trình duyệt không phát được) | null (hết thời gian chờ)
+function waitState(page, ms = 15000) {
+  return page
     .waitForFunction(
       () => {
         if ([...document.querySelectorAll('video')].some((v) => v.videoWidth > 0 && v.readyState >= 2)) return 'ok';
-        // YouTube chặn trình duyệt chạy từ máy chủ: "Sign in to confirm you're not a bot"
         const t = (document.body && document.body.innerText) || '';
         if (/confirm you.{0,3}re not a bot/i.test(t)) return 'bot';
-        // YouTube báo trình duyệt không phát được (trình duyệt Cloudflare thiếu bộ giải mã H.264/AAC)
         if (/your browser can.{0,3}t play this video/i.test(t)) return 'noplay';
         return false;
       },
-      { timeout: 15000, polling: 500 },
+      { timeout: ms, polling: 500 },
     )
     .then((h) => h.jsonValue())
     .catch(() => null);
-  if (state === 'bot') return { error: 'YouTube chặn trình duyệt của bot (đòi đăng nhập để xác nhận không phải bot)', blocked: true };
-  if (state === 'noplay') return { error: 'YouTube báo trình duyệt của bot không phát được video này', blocked: true };
-  if (state !== 'ok') return { error: 'video không phát được (bị chặn / cần đăng nhập / chưa có hình)' };
+}
+
+// (chạy trong trang YouTube) trang có đang hỏi "not a bot" không
+const YT_BOT = () => /confirm you.{0,3}re not a bot/i.test((document.body && document.body.innerText) || '');
+
+// (chạy trong trang YouTube) dữ liệu trình phát mà YouTube gửi kèm trang: có cho phát không, link luồng HLS
+const YT_INFO = () => {
+  let pr = null;
+  try { pr = window.ytInitialPlayerResponse || null; } catch {}
+  if (!pr) {
+    try { const mp = document.getElementById('movie_player'); if (mp && mp.getPlayerResponse) pr = mp.getPlayerResponse(); } catch {}
+  }
+  if (!pr) return null;
+  const ps = pr.playabilityStatus || {};
+  const sd = pr.streamingData || {};
+  return {
+    status: ps.status || null,
+    reason: String(ps.reason || '').slice(0, 120),
+    isLive: !!(pr.videoDetails && pr.videoDetails.isLive),
+    hls: sd.hlsManifestUrl || null,
+  };
+};
+
+// (chạy trong trang YouTube) Đọc danh sách HLS → chọn bản H.264 gần `wantH` nhất → tải phần đầu của đoạn video mới nhất
+const YT_GRAB = async (masterUrl, wantH, maxBytes, ms) => {
+  const out = { step: 'master' };
+  const t0 = performance.now();
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), ms);
+  try {
+    let r = await fetch(masterUrl, { signal: ctl.signal });
+    out.masterStatus = r.status;
+    if (!r.ok) return out;
+    const m = await r.text();
+    const L = m.split('\n');
+    const vars = [];
+    for (let i = 0; i < L.length; i++) {
+      if (!L[i].startsWith('#EXT-X-STREAM-INF')) continue;
+      const res = L[i].match(/RESOLUTION=(\d+)x(\d+)/) || [];
+      const codecs = (L[i].match(/CODECS="([^"]+)"/) || [])[1] || '';
+      const u = (L[i + 1] || '').trim();
+      if (u && !u.startsWith('#')) vars.push({ h: Number(res[2]) || 0, codecs, url: new URL(u, masterUrl).href });
+    }
+    out.variants = vars.map((v) => `${v.h}p ${v.codecs.slice(0, 22)}`).slice(0, 12);
+    if (!vars.length) { out.step = 'no-variants'; out.sample = m.slice(0, 160); return out; }
+    const avc = vars.filter((v) => /avc1/.test(v.codecs) || !v.codecs);
+    const pool = avc.length ? avc : vars;
+    pool.sort((a, b) => Math.abs(a.h - wantH) - Math.abs(b.h - wantH) || b.h - a.h);
+    const v = pool[0];
+    out.pick = `${v.h}p`;
+    out.step = 'playlist';
+    r = await fetch(v.url, { signal: ctl.signal });
+    out.playlistStatus = r.status;
+    if (!r.ok) return out;
+    const pl = await r.text();
+    const segs = pl.split('\n').map((x) => x.trim()).filter((x) => x && !x.startsWith('#'));
+    out.nSeg = segs.length;
+    if (!segs.length) { out.step = 'no-segments'; out.sample = pl.slice(0, 160); return out; }
+    const map = (pl.match(/#EXT-X-MAP:URI="([^"]+)"/) || [])[1] || null; // đoạn khởi tạo (nếu luồng dạng fMP4)
+    const parts = [];
+    let n = 0;
+    out.step = 'segment';
+    if (map) {
+      const ir = await fetch(new URL(map, v.url).href, { signal: ctl.signal });
+      out.initStatus = ir.status;
+      if (!ir.ok) return out;
+      const ib = new Uint8Array(await ir.arrayBuffer());
+      parts.push(ib); n += ib.length;
+    }
+    r = await fetch(new URL(segs[segs.length - 1], v.url).href, { signal: ctl.signal });
+    out.segStatus = r.status;
+    if (!r.ok || !r.body) return out;
+    const rd = r.body.getReader();
+    let got = 0;
+    while (got < maxBytes) {
+      const { done, value } = await rd.read();
+      if (done) break;
+      parts.push(value); got += value.length; n += value.length;
+    }
+    try { await rd.cancel(); } catch {}
+    const all = new Uint8Array(n);
+    let o = 0;
+    for (const c of parts) { all.set(c, o); o += c.length; }
+    let s = '';
+    for (let i = 0; i < all.length; i += 0x8000) s += String.fromCharCode.apply(null, all.subarray(i, i + 0x8000));
+    out.ext = map ? 'mp4' : 'ts';
+    out.n = n;
+    out.b64 = btoa(s);
+    out.step = 'done';
+  } catch (e) {
+    out.err = String((e && e.message) || e).slice(0, 160);
+  } finally {
+    clearTimeout(timer);
+    out.ms = Math.round(performance.now() - t0);
+  }
+  return out;
+};
+
+// Cách "stream" cho YouTube: lấy 1 khung hình từ luồng HLS có sẵn trong dữ liệu của chính trang xem.
+// NGUYÊN TẮC: chỉ làm khi YouTube KHÔNG hỏi "not a bot". Nếu bảng đó hiện ra — trước, trong hay ngay sau khi tải —
+// thì dừng và bỏ kết quả; không tìm cách vượt qua.
+async function ytStreamShot(page, getDecoder) {
+  const dbg = {};
+  const blocked = () => ({ error: BOT_MSG, blocked: true, dbg });
+  const botNow = () => page.evaluate(YT_BOT).catch(() => false);
+  await sleep(1500); // chờ trình phát ổn định: bảng "not a bot" có thể hiện muộn
+  if (await botNow()) return blocked();
+  let info = null;
+  for (let i = 0; i < 8 && !info; i++) {
+    info = await page.evaluate(YT_INFO).catch(() => null);
+    if (!info) await sleep(400);
+  }
+  if (!info) return { error: 'không đọc được dữ liệu trang YouTube', blocked: true, dbg };
+  Object.assign(dbg, { status: info.status, reason: info.reason, isLive: info.isLive, hasHls: !!info.hls });
+  if (info.status === 'LOGIN_REQUIRED' || /not a bot/i.test(info.reason || '')) return blocked();
+  if (info.status && info.status !== 'OK') return { error: `YouTube: ${info.reason || info.status}`, blocked: true, dbg };
+  if (!info.hls) return { error: NOPLAY_MSG + ' (trang không kèm link luồng)', blocked: true, dbg };
+  const got = (await page.evaluate(YT_GRAB, info.hls, 480, 500000, 9000).catch((e) => ({ err: e.message }))) || {};
+  const { b64, ...rest } = got;
+  Object.assign(dbg, rest);
+  if (await botNow()) return blocked(); // bảng hiện ra trong lúc tải → bỏ, không dùng
+  if (!b64) {
+    const why = got.err || got.segStatus || got.playlistStatus || got.masterStatus || got.step;
+    return { error: `không tải được luồng YouTube (${why})`, blocked: true, dbg };
+  }
+  const dp = await getDecoder();
+  const r = await dp.evaluate((x, o) => window.decodeFrame(x, o), b64, { ext: got.ext || 'ts', max: 1280 });
+  if (r && r.ok && r.jpg) return { img: Buffer.from(r.jpg, 'base64'), type: 'image/jpeg', w: r.w, h: r.h, via: 'stream', dbg };
+  dbg.dec = ((r && r.log) || []).slice(0, 4);
+  return { error: 'không giải mã được khung hình YouTube', dbg };
+}
+
+// Cách "page": video đang phát trong trang → chụp đúng khung video (ẩn popup/lớp phủ, cắt viền trơn)
+async function captureVideo(page) {
   await page.keyboard.press('Escape').catch(() => {}); // đóng popup đăng nhập nếu có
   await sleep(1500);
   await page.evaluate(DISMISS).catch(() => {});
@@ -291,7 +426,9 @@ async function pageShot(page) {
 
 /**
  * Lấy hình nhiều phòng live trong 1 lần mở trình duyệt.
- * targets: [{ id, url, cookie, domain, stream }]   stream=true → thử cách "stream" trước (TikTok)
+ * targets: [{ id, url, cookie, domain, stream, hls }]
+ *   stream=true → TikTok: lấy hình từ luồng .flv của phòng
+ *   hls=true    → YouTube: nếu trang không phát được mà cũng không bị hỏi "not a bot" thì lấy hình từ luồng HLS trong dữ liệu trang
  * opts.origin: địa chỉ công khai của Worker (nơi có trang giải mã /ff/)
  * Trả: { id: { img, type, via } | { error, blocked? } }   blocked=true: trang từ chối/không phát được → nên giãn lượt thử
  */
@@ -312,7 +449,7 @@ export async function shootAll(browser, targets, opts = {}) {
     }
     return decP;
   };
-  if (targets.some((t) => t.stream)) getDecoder().catch(() => {});
+  if (targets.some((t) => t.stream || t.hls)) getDecoder().catch(() => {});
 
   const one = async (t) => {
     const page = await browser.newPage();
@@ -343,8 +480,20 @@ export async function shootAll(browser, targets, opts = {}) {
           .catch(() => true);
         if (!canPlay) { results[t.id] = { error: streamErr }; return; }
       }
-      const pr = await pageShot(page);
-      results[t.id] = pr.img || !streamErr ? pr : { ...pr, error: streamErr };
+      const state = await waitState(page, t.hls ? 9000 : 15000);
+      if (state === 'ok') {
+        const pr = await captureVideo(page);
+        results[t.id] = pr.img || !streamErr ? pr : { ...pr, error: streamErr };
+      } else if (state === 'bot') {
+        results[t.id] = { error: BOT_MSG, blocked: true };
+      } else if (t.hls) {
+        // Trình duyệt không phát được (thiếu bộ giải mã) nhưng YouTube không chặn → đọc luồng HLS trong dữ liệu trang
+        results[t.id] = await ytStreamShot(page, getDecoder);
+      } else if (state === 'noplay') {
+        results[t.id] = { error: NOPLAY_MSG, blocked: true };
+      } else {
+        results[t.id] = { error: streamErr || 'video không phát được (bị chặn / cần đăng nhập / chưa có hình)' };
+      }
     } catch (e) {
       results[t.id] = { error: e.message };
     } finally {

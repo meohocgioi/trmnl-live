@@ -221,11 +221,11 @@ async function run(req, env) {
     const isTT = /tiktok\.com/.test(target);
     const r = await screenshotTargets(env, [isTT
       ? { id: 'x', url: target, domain: '.tiktok.com', stream: true }
-      : { id: 'x', url: target, cookie: 'SOCS=CAI; CONSENT=YES+1', domain: '.youtube.com' }], { origin: url0.origin });
+      : { id: 'x', url: target, cookie: 'SOCS=CAI; CONSENT=YES+1', domain: '.youtube.com', hls: url0.searchParams.get('hls') !== '0' }], { origin: url0.origin });
     const x = r.results.x || {};
     const key = url0.searchParams.get('key') || 'lab:shot';
     if (x.img && env.KV) await env.KV.put(key, x.img, { expirationTtl: 86400 });
-    return new Response(JSON.stringify({ ok: !!x.img, via: x.via, type: x.type, bytes: x.img ? x.img.length : 0, w: x.w, h: x.h, error: x.error, blocked: x.blocked, ms: r.ms, key }), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+    return new Response(JSON.stringify({ ok: !!x.img, via: x.via, type: x.type, bytes: x.img ? x.img.length : 0, w: x.w, h: x.h, error: x.error, blocked: x.blocked, ms: r.ms, key, dbg: x.dbg }), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
   if (url0.pathname === '/ytraw') {
     const h0 = url0.searchParams.get('h');
