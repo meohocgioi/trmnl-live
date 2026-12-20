@@ -44,13 +44,15 @@ export async function screenshotTargets(env, targets, opts = {}) {
   const t0 = Date.now();
   if (!targets.length) return { results, ms: 0 };
   let browser;
+  let launchMs = null;
   try {
     browser = await openBrowser(env, opts.fast);
+    launchMs = Date.now() - t0;
     results = await shootAll(browser, targets, opts);
   } catch (e) {
     for (const t of targets) if (!results[t.id]) results[t.id] = { error: 'trình duyệt: ' + e.message };
   } finally {
     if (browser) await browser.close().catch(() => {});
   }
-  return { results, ms: Date.now() - t0 };
+  return { results, ms: Date.now() - t0, launchMs };
 }

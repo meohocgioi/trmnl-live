@@ -119,18 +119,25 @@ async function streamShot(page, flvs, getDecoder, tries = 28) {
   // 1) link luồng của phòng: có sẵn trong dữ liệu trang ngay khi trang tải xong (không phải chờ).
   //    Dự phòng: link luồng mà trang tự tải (sau 1,5s), rồi dò chung trong dữ liệu trang (sau 3s). Tối đa ~7s.
   let cands = [];
+  const t0 = Date.now();
+  const t = {}; // mili giây từng bước: tìm link luồng / tải luồng / giải mã
   for (let i = 0; i < tries && !cands.length; i++) {
     cands = (await page.evaluate(ROOM_STREAMS).catch(() => [])) || [];
     if (!cands.length && i >= 6 && flvs.length) cands = [...flvs];
     if (!cands.length && i >= 12 && i % 6 === 0) cands = (await page.evaluate(FIND_FLV).catch(() => [])) || [];
     if (!cands.length) await sleep(250);
   }
-  if (!cands.length) return { error: 'không thấy luồng video của phòng live' };
+  t.find = Date.now() - t0;
+  if (!cands.length) return { error: 'không thấy luồng video của phòng live', t };
   let lastErr = 'không lấy được luồng';
   let empty = 0;
   for (const url of cands.slice(0, 3)) {
     // 2) tải phần đầu luồng ngay trong trang (đúng luồng trang đang dùng)
+    const tg = Date.now();
     const got = await page.evaluate(GRAB, url, 700000, 4000).catch((e) => ({ err: e.message }));
+    t.grab = (t.grab || 0) + (Date.now() - tg);
+    t.kb = Math.round(((got && got.n) || 0) / 1024);
+    t.tries = (t.tries || 0) + 1;
     if (!got || !(got.n > 20000)) {
       const why = got && got.status === 404 ? 'luồng đã đóng — có thể vừa hết live' : got && /abort/i.test(got.err || '') ? 'luồng không trả dữ liệu' : (got && (got.err || got.status)) || 'rỗng';
       lastErr = `không tải được luồng (${why})`;
@@ -138,17 +145,20 @@ async function streamShot(page, flvs, getDecoder, tries = 28) {
       continue;
     }
     // 3) giải mã 1 khung hình ở trang /ff/
+    const td = Date.now();
     const dp = await getDecoder();
+    t.decWait = Date.now() - td; // chờ trang giải mã sẵn sàng
     const r = await dp.evaluate((b64, o) => window.decodeFrame(b64, o), got.b64, { ext: 'flv', max: 1280 });
+    t.dec = Date.now() - td;
     if (r && r.ok && r.jpg) {
-      return { img: Buffer.from(r.jpg, 'base64'), type: 'image/jpeg', w: r.w, h: r.h, via: 'stream' };
+      return { img: Buffer.from(r.jpg, 'base64'), type: 'image/jpeg', w: r.w, h: r.h, via: 'stream', t };
     }
     const why = ((r && r.log) || []).find((l) => /unknown codec|nvalid|rror/.test(l)) || (r && r.err) || '';
     lastErr = /unknown codec|Video: none/.test(((r && r.log) || []).join(' '))
       ? 'luồng dùng kiểu nén bộ giải mã chưa đọc được (H.265)'
       : 'không giải mã được khung hình' + (why ? ` (${String(why).slice(0, 80)})` : '');
   }
-  return { error: lastErr };
+  return { error: lastErr, t };
 }
 
 const BOT_MSG = 'YouTube chặn trình duyệt của bot (đòi đăng nhập để xác nhận không phải bot)';
@@ -320,7 +330,9 @@ export async function shootAll(browser, targets, opts = {}) {
   if (targets.some((t) => t.stream)) getDecoder().catch(() => {});
 
   const one = async (t) => {
+    const tNew = Date.now();
     const page = await browser.newPage();
+    const tOpen = Date.now() - tNew;
     try {
       await page.setUserAgent(UA);
       await page.setViewport({ width: 1280, height: 900 });
@@ -336,11 +348,14 @@ export async function shootAll(browser, targets, opts = {}) {
           } catch {}
         });
       }
+      const tGo = Date.now();
       await page.goto(t.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      const goMs = Date.now() - tGo;
       let streamErr = null;
       if (t.stream) {
         // t.quick: lượt chụp đón TRMNL chỉ có vài giây → chờ link luồng tối đa ~2,5s thay vì ~7s
         const r = await streamShot(page, flvs, getDecoder, t.quick ? 10 : 28).catch((e) => ({ error: e.message }));
+        if (r.t) { r.t.page = Math.round(tOpen); r.t.goto = goMs; }
         if (r.img) { results[t.id] = r; return; }
         streamErr = r.error;
         // t.streamOnly: không thử cách chụp trang (chậm) khi luồng không lấy được

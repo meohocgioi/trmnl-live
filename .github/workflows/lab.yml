@@ -50,7 +50,7 @@ jobs:
             grep -q '"shotVia": "stream"' rc.json && break
           done
           # Giả lập TRMNL lấy dữ liệu: /trmnl của bot chính phải chụp hình mới rồi trả lời trong vòng ~7 giây (TRMNL chờ 10 giây)
-          echo "=== TRMNLSIM"; call "$B/trmnlsim?$K&n=2&ids=$(q "${SIM:-tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official}")" > sim.json; cat sim.json | head -c 6000; echo
+          echo "=== TRMNLSIM"; call "$B/trmnlsim?$K&n=6&gap=4000&ids=$(q "${SIM:-tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official}")" > sim.json; cat sim.json | head -c 6000; echo
           # YouTube: trang bị chặn / không phát được thì phải dừng sớm và báo rõ lý do
           for H in LofiGirl aljazeeraenglish SkyNews; do
             VID=$(call "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null); [ -n "$VID" ] && { echo "YT live: $H $VID"; break; }

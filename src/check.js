@@ -30,6 +30,9 @@ export async function checkOne(id, env, prev = {}) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+// Thời gian từng bước của 1 lượt mở trình duyệt (ghi vào log để biết lượt chậm là chậm ở đâu)
+const timing = (r) => JSON.stringify({ launch: r.launchMs, ...Object.fromEntries(Object.entries(r.results || {}).filter(([, x]) => x && x.t).map(([k, x]) => [k, x.t])) });
+
 // Kiểm tra lần lượt (không dồn dập) để TikTok/YouTube ít chặn hơn
 async function checkAll(ids, env, st) {
   const out = [];
@@ -169,7 +172,7 @@ export async function runCheck(env, opts = {}) {
     st.budget.ms += r.ms;
     shots = r.results;
     // Ghi log (Workers Logs giữ 7 ngày) để sau này biết lượt nào lấy được hình, lượt nào lỗi gì
-    console.log('shots', JSON.stringify(Object.fromEntries(Object.entries(shots).map(([k, x]) => [k, x.img ? `${x.via} ${x.img.length}B` : x.error]))), `${r.ms}ms`);
+    console.log('shots', JSON.stringify(Object.fromEntries(Object.entries(shots).map(([k, x]) => [k, x.img ? `${x.via} ${x.img.length}B` : x.error]))), `${r.ms}ms`, timing(r));
     if (Object.values(shots).some((x) => x.img)) {
       st.budget.lastShotAt = now;
       st.budget.avgSec = Math.round(((st.budget.avgSec || 18) * 0.7 + (r.ms / 1000) * 0.3) * 10) / 10;
@@ -248,7 +251,7 @@ let inflightDone = null;
  *   phần chưa kịp vẫn chạy tiếp ở nền (ctx.waitUntil) và được lưu cho lần sau.
  */
 export async function freshShots(env, ctx, opts = {}) {
-  const { maxMs = 7000, minAgeMs = 75000 } = opts;
+  const { maxMs = 7000, minAgeMs = 30000 } = opts;
   const t0 = Date.now();
   const left = () => Math.max(0, maxMs - (Date.now() - t0));
   const cfg = await getConfig(env);
@@ -302,9 +305,9 @@ export async function freshShots(env, ctx, opts = {}) {
       users,
       lastShotAt: Object.keys(done).length ? Date.now() : f.lastShotAt || 0,
       // Kết quả lượt gần nhất: kịp mấy / mấy người. Không kịp → các lượt sau bot chụp đón trước theo lịch (jitDue)
-      sync: { at: now, of: targets.length, inTime, ms: r.ms },
+      sync: { at: now, of: targets.length, inTime, ms: r.ms, t: timing(r) },
     });
-    console.log('shots@trmnl', JSON.stringify(Object.fromEntries(Object.entries(r.results).map(([k, x]) => [k, x.img ? `${x.via} ${x.img.length}B` : x.error]))), `${r.ms}ms`, `kịp ${inTime}/${targets.length}`);
+    console.log('shots@trmnl', JSON.stringify(Object.fromEntries(Object.entries(r.results).map(([k, x]) => [k, x.img ? `${x.via} ${x.img.length}B` : x.error]))), `${r.ms}ms`, `kịp ${inTime}/${targets.length}`, timing(r));
   })();
   inflightDone = done;
   inflight = work.catch((e) => console.error('freshShots', e)).finally(() => { inflight = null; inflightDone = null; });

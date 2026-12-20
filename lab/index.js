@@ -186,6 +186,7 @@ async function run(req, env) {
     const ctx = { waitUntil: (p) => waits.push(Promise.resolve(p).catch(() => {})) };
     const runs = [];
     for (let k = 0; k < Number(url0.searchParams.get('n') || 1); k++) {
+      if (k) await new Promise((r) => setTimeout(r, Number(url0.searchParams.get('gap') || 0)));
       if (k) { // lượt sau: lại coi hình là cũ (cả trong "state" lẫn "fresh")
         const s = JSON.parse(await senv.KV.get('state'));
         for (const id of ids) if (s.users[id] && s.users[id].shotAt) s.users[id].shotAt -= 10 * 60000;
