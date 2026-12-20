@@ -4,7 +4,7 @@ import { checkLive as ytCheck } from './youtube.js';
 import { checkLive as fbCheck } from './facebook.js';
 import { idInfo } from './platforms.js';
 import { screenshotTargets, browserUsedSec } from './shot.js';
-import { getConfig, getState, saveState, putImage, flagsOf, getPolls, pollSchedule } from './store.js';
+import { getConfig, getState, saveState, putImage, flagsOf, getPolls, pollSchedule, trmnlAwake, MAX_USERS } from './store.js';
 import { notifyEvents } from './telegram.js';
 import { imgSize, fmtTime } from './util.js';
 
@@ -102,27 +102,31 @@ export async function runCheck(env, opts = {}) {
     }
   }
 
-  // Ảnh khi live
-  // Chia đều trần trình duyệt/ngày cho cả ngày thức của TRMNL (paid: đủ để chụp mỗi lượt kiểm tra), chừa lại 1 ít cho nút Chụp ngay
+  // Ảnh khi live — khi nào được mở trình duyệt:
+  //  - nút Chụp ngay (forceShot): luôn chụp, trừ khi đã vượt trần ngày + phần dự phòng
+  //  - /preview và lượt đón TRMNL (jit), người vừa lên live (fresh): chụp ngay
+  //  - lượt kiểm tra thường: TRMNL đang thức → chụp mỗi lượt; TRMNL ngủ/tắt → 30 phút/lần
   let canBrowser = false;
   if (env.BROWSER && cfg.shotMode === 'screen' && live.length) {
     const real = await browserUsedSec(env);
     if (real != null) st.budget.cfSec = Math.round(real);
     const usedSec = real != null ? real : st.budget.ms / 1000;
     const avg = st.budget.avgSec || 18;
-    const sch = pollSchedule(await getPolls(env));
-    st.trmnl = sch ? { interval: sch.interval, next: sch.next } : null;
+    const sch = pollSchedule(await getPolls(env), now);
+    st.trmnl = sch ? { interval: sch.interval, next: sch.next, from: sch.from, to: sch.to } : null;
     const fresh = live.some(({ id }) => {
       const u = st.users[id] || {};
       return !u.shotTriedAt || (u.liveSince && u.shotTriedAt < u.liveSince);
     });
     if (forceShot) canBrowser = cfg.plan === 'paid' ? usedSec < cfg.browserDailySec + 600 : usedSec < 597;
-    // Chụp ngay trước lượt TRMNL lấy dữ liệu → mỗi lần TRMNL refresh đều có ảnh mới
-    else if (jit) canBrowser = usedSec < cfg.browserDailySec;
-    // Đã biết lịch TRMNL → các lượt kiểm tra thường chỉ chụp người vừa lên live (đỡ tốn)
-    else if (sch && cfg.plan === 'paid') canBrowser = fresh && usedSec < cfg.browserDailySec;
+    else if (cfg.plan === 'paid') {
+      if (usedSec >= cfg.browserDailySec) canBrowser = false;
+      else if (jit || fresh) canBrowser = true;
+      else canBrowser = trmnlAwake(sch, now) || now - (st.budget.lastShotAt || 0) >= 29 * 60000;
+    } else if (jit) canBrowser = usedSec < Math.min(cfg.browserDailySec, 540);
     else {
-      const cap = cfg.browserDailySec;
+      // Gói Free (10 phút trình duyệt/ngày): chia đều cho các giờ TRMNL thức
+      const cap = Math.min(cfg.browserDailySec, 540);
       const vn = (now / 60000 + 7 * 60) % 1440; // phút trong ngày giờ VN
       const qFrom = cfg.quietFrom ?? 60, qTo = cfg.quietTo ?? 480; // TRMNL ngủ 01:00–08:00
       const quiet = vn >= qFrom && vn < qTo;
@@ -231,4 +235,85 @@ export async function runCheck(env, opts = {}) {
 
   if (cfg.notify && events.length) await notifyEvents(env, cfg, st, events);
   return { skipped: false, st, cfg, events, checked: ids };
+}
+
+let inflight = null; // lượt chụp đón TRMNL đang chạy (trong cùng 1 isolate) → lượt gọi lại không mở thêm trình duyệt
+let inflightDone = null;
+
+/**
+ * Chụp lại hình ĐANG PHÁT ngay lúc TRMNL lấy dữ liệu (/trmnl), để hình TRMNL vẽ là hình của đúng lúc đó.
+ * Chỉ làm phần nhanh: TikTok (lấy hình từ luồng) của những người mà lượt kiểm tra gần nhất thấy đang live + bật Screen.
+ * TRMNL chỉ chờ câu trả lời 10 giây, nên hàm này trả về sau tối đa opts.maxMs:
+ *   { done: { id: { shotAt, shotW, shotH, shotKind, shotVia } } } = những hình đã kịp lưu;
+ *   phần chưa kịp vẫn chạy tiếp ở nền (ctx.waitUntil) và được lưu cho lần sau.
+ */
+export async function freshShots(env, ctx, opts = {}) {
+  const { maxMs = 7000, minAgeMs = 75000 } = opts;
+  const t0 = Date.now();
+  const left = () => Math.max(0, maxMs - (Date.now() - t0));
+  const cfg = await getConfig(env);
+  if (!env.BROWSER || cfg.shotMode !== 'screen') return { done: {}, skipped: 'tắt chụp màn hình' };
+  const st = await getState(env);
+  const now = Date.now();
+  const day = new Date(now).toISOString().slice(0, 10);
+  const usedSec = st.budget && st.budget.day === day ? (st.budget.ms || 0) / 1000 : 0;
+  if (usedSec >= cfg.browserDailySec) return { done: {}, skipped: 'hết trần trình duyệt hôm nay' };
+
+  const targets = [];
+  for (const id of cfg.users.slice(0, MAX_USERS)) {
+    const u = st.users[id];
+    const { plat, liveUrl } = idInfo(id);
+    if (plat !== 'tt' || !u || !u.live || !flagsOf(cfg, id).screen) continue;
+    const real = u.shotKind === 'screen' && u.shotAt && (!u.liveSince || u.shotAt >= u.liveSince);
+    if (real && now - u.shotAt < minAgeMs) continue; // vừa chụp xong (preview / lượt kiểm tra vừa chạy)
+    targets.push({ id, url: liveUrl, cookie: env.TIKTOK_COOKIE, domain: '.tiktok.com', stream: true, quick: true, streamOnly: true });
+  }
+  if (!targets.length) return { done: {}, skipped: 'không ai cần chụp' };
+
+  // TRMNL gọi lại (sau 10 giây không thấy trả lời) trong lúc lượt trước còn chụp → chờ lượt đó, không mở thêm trình duyệt
+  if (inflight) {
+    const d = inflightDone;
+    await Promise.race([inflight, sleep(left())]);
+    return { done: d || {}, skipped: 'đang chụp' };
+  }
+
+  const done = {};
+  const deadline = t0 + maxMs;
+  const origin = opts.origin || (await env.KV.get('origin'));
+  const work = (async () => {
+    const r = await screenshotTargets(env, targets, {
+      origin, parallel: 4, fast: true,
+      onResult: async (id, x) => {
+        if (!x || !x.img) return;
+        await putImage(env, 'shot:' + id, x.img, x.type || 'image/png');
+        const sz = imgSize(x.img);
+        done[id] = { shotAt: Date.now(), shotW: sz?.w || x.w || null, shotH: sz?.h || x.h || null, shotKind: 'screen', shotVia: x.via || null, shotError: null };
+      },
+    });
+    // Ghi trạng thái: đọc lại bản mới nhất (lượt kiểm tra khác có thể vừa ghi) rồi chỉ sửa phần ảnh
+    const s2 = await getState(env);
+    const d2 = new Date().toISOString().slice(0, 10);
+    if (!s2.budget || s2.budget.day !== d2) s2.budget = { day: d2, ms: 0 };
+    s2.budget.ms += r.ms;
+    for (const t of targets) {
+      const u = s2.users[t.id];
+      if (!u) continue;
+      u.shotTriedAt = now;
+      if (done[t.id]) { Object.assign(u, done[t.id]); delete u.hold; }
+    }
+    const inTime = Object.values(done).filter((d) => d.shotAt <= deadline).length;
+    if (Object.keys(done).length) {
+      s2.budget.lastShotAt = Date.now();
+      s2.budget.avgSec = Math.round(((s2.budget.avgSec || 18) * 0.7 + (r.ms / 1000) * 0.3) * 10) / 10;
+    }
+    // Kết quả lượt đón TRMNL gần nhất: kịp mấy / mấy người. Không kịp → các lượt sau bot chụp đón trước theo lịch (jitDue)
+    s2.sync = { at: now, of: targets.length, inTime, ms: r.ms };
+    await saveState(env, s2);
+    console.log('shots@trmnl', JSON.stringify(Object.fromEntries(Object.entries(r.results).map(([k, x]) => [k, x.img ? `${x.via} ${x.img.length}B` : x.error]))), `${r.ms}ms`, `kịp ${inTime}/${targets.length}`);
+  })();
+  inflightDone = done;
+  inflight = work.catch((e) => console.error('freshShots', e)).finally(() => { inflight = null; inflightDone = null; });
+  if (ctx && ctx.waitUntil) ctx.waitUntil(inflight);
+  await Promise.race([inflight, sleep(left())]);
+  return { done: { ...done }, targets: targets.length, ms: Date.now() - t0 };
 }

@@ -15,7 +15,9 @@ export async function browserUsedSec(env) {
 }
 
 // Mở trình duyệt; nếu bị giới hạn tần suất mở trình duyệt mới thì chờ rồi thử lại thay vì bỏ cuộc
-async function openBrowser(env) {
+async function openBrowser(env, fast) {
+  // fast: lượt chụp đón TRMNL (chỉ có vài giây) → mở thẳng, lỗi thì thôi chứ không chờ
+  if (fast) return puppeteer.launch(env.BROWSER);
   for (let k = 0; k < 3; k++) {
     try {
       const lim = await puppeteer.limits(env.BROWSER).catch(() => null);
@@ -34,6 +36,7 @@ async function openBrowser(env) {
  * Lấy hình nhiều phòng live trong 1 lần mở trình duyệt
  * targets: [{ id, url, cookie, domain, stream }]
  * opts.origin: địa chỉ công khai của Worker (trang giải mã /ff/)
+ * opts.onResult(id, kết quả), opts.parallel: xem shootAll; opts.fast: không chờ khi bị giới hạn mở trình duyệt
  * Trả: { results: { id: { img, type, via } | { error } }, ms }
  */
 export async function screenshotTargets(env, targets, opts = {}) {
@@ -42,7 +45,7 @@ export async function screenshotTargets(env, targets, opts = {}) {
   if (!targets.length) return { results, ms: 0 };
   let browser;
   try {
-    browser = await openBrowser(env);
+    browser = await openBrowser(env, opts.fast);
     results = await shootAll(browser, targets, opts);
   } catch (e) {
     for (const t of targets) if (!results[t.id]) results[t.id] = { error: 'trình duyệt: ' + e.message };

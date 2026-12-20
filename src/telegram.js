@@ -105,7 +105,7 @@ function budgetLine(cfg, st) {
   const used = b.cfSec != null ? b.cfSec : Math.round((b.ms || 0) / 1000);
   const t = st.trmnl;
   const sched = t && t.next
-    ? `\n📟 TRMNL lấy dữ liệu ~${Math.round(t.interval / 60000)} phút/lần, lần tới ~<b>${fmtTime(t.next)}</b> → ảnh live được chụp ngay trước đó`
+    ? `\n📟 TRMNL lấy dữ liệu ~${Math.round(t.interval / 60000)} phút/lần, lần tới ~<b>${fmtTime(t.next)}</b> → quanh giờ đó bot chụp lại mỗi phút để hình luôn mới`
     : b.everyMin ? ` · chụp tự động ~${b.everyMin} phút/lần` : '';
   return `🖥 Trình duyệt hôm nay: <b>${used}s</b> / ${cfg.browserDailySec}s` + sched;
 }
@@ -184,8 +184,9 @@ function listView(cfg, st) {
   const text =
     `<b>👥 Đang theo dõi (${cfg.users.length}/${MAX_USERS})</b>\n\n` +
     (rows.join('\n') || '<i>Trống</i>') +
-    `\n\n<b>🖼 Screen</b>: có ô hình trên TRMNL (live → ảnh màn hình, offline → ô OFFLINE)\n` +
-    `<b>📊 Status</b>: có tên trên thanh trạng thái dưới cùng\n` +
+    `\n\n<b>🖼 Screen</b>: khi người đó live thì có ô hình live trên TRMNL\n` +
+    `<b>📊 Status</b>: khi không có ô hình thì hiện tên + LIVE/OFFLINE ở phần trạng thái\n` +
+    `<i>Mỗi người chỉ hiện một lần trên màn hình.</i>\n` +
     `Bấm ✅/⬜ để bật/tắt · 🗑 để bỏ theo dõi.\n` +
     (cfg.users.length < MAX_USERS
       ? `➕ Thêm: <code>/add link</code> (TikTok / YouTube / Facebook)`
@@ -260,16 +261,23 @@ const VIEW_NAME = {
   markup_quadrant: '1/4 màn hình',
 };
 
-async function doPreview(env, chatId, all) {
+async function doPreview(env, chatId, all, origin) {
   if (!env.TRMNL_MCP_KEY) {
     return sendMsg(env, chatId,
       '⚠️ Chưa có secret <code>TRMNL_MCP_KEY</code> (MCP API key của plugin trên TRMNL).\nThêm vào GitHub Secrets rồi bấm /update.');
   }
-  const wait = await sendMsg(env, chatId, '⏳ Đang nhờ TRMNL render màn hình với dữ liệu hiện tại… (~15–30 giây)');
+  const wait = await sendMsg(env, chatId, '⏳ Đang kiểm tra, chụp hình mới rồi nhờ TRMNL vẽ màn hình… (~20–40 giây)');
   const views = all
     ? ['markup_full', 'markup_half_horizontal', 'markup_half_vertical', 'markup_quadrant']
     : ['markup_full'];
   try {
+    // Kiểm tra lại + chụp hình đang phát ngay lúc này (như lượt chụp đón TRMNL) → preview là hình hiện tại, không phải hình cũ
+    const last = await getState(env);
+    if (Date.now() - (last.lastRun || 0) > 45000) {
+      await runCheck(env, { force: true, jit: true, origin }).catch((e) => console.error('preview check', e));
+    }
+    // Lượt TRMNL lấy dữ liệu sắp tới là do bot gọi → không tính vào lịch của thiết bị
+    await env.KV.put('nopoll', '1', { expirationTtl: 60 });
     const imgs = await trmnlPreview(env, views);
     const cfg = await getConfig(env);
     const st = await getState(env);
@@ -382,7 +390,7 @@ async function processUpdate(env, upd, origin, dedupKey) {
     }
     if (data === 'preview') {
       await env.KV.put(dedupKey, '1', { expirationTtl: 600 });
-      return doPreview(env, chatId, false);
+      return doPreview(env, chatId, false, origin);
     }
     if (data === 'list') { const v = listView(cfg, await getState(env)); return editOrSend(env, chatId, msgId, v.text, v.kb); }
     if (data.startsWith('fs:') || data.startsWith('ft:')) {
@@ -480,7 +488,7 @@ async function processUpdate(env, upd, origin, dedupKey) {
     }
     case '/preview':
       await env.KV.put(dedupKey, '1', { expirationTtl: 600 });
-      return doPreview(env, chatId, /^(all|tat ca|tất cả)$/i.test(arg));
+      return doPreview(env, chatId, /^(all|tat ca|tất cả)$/i.test(arg), origin);
     case '/version':
       return sendMsg(env, chatId,
         `🏷 Phiên bản đang chạy: <code>${esc(env.VERSION || 'chưa rõ')}</code>\n📝 ${esc(env.VERSION_MSG || '')}`);

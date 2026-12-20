@@ -7,7 +7,7 @@ const STEP = 0.025;
 const RATIOS = [];
 for (let r = 0.12; r <= 0.881; r += STEP) RATIOS.push(+r.toFixed(3));
 const WASTE_K = Number(process.env.WASTE_K || 0.8);
-const SIDE_WIDTHS = [176, 210, 250, 290, 330, 370, 410];
+const SIDE_WIDTHS = [176, 210, 250, 290, 330, 370, 410, 450, 490, 530];
 
 function fitArea(ar, w, h) {
   const ih = Math.max(1, h - HEAD);
@@ -126,7 +126,7 @@ function compute(ars, offCount, hasStatus) {
     sb: pick.o.sb,
     sw: pick.o.sw ? pct(pick.o.sw + GAP, W) : 0,
     fill: Math.round((used / (W * H_FULL)) * 100),
-    c: cells.filter((c) => !c.item.off).map((c) => [c.item.k, pct(c.x, AW), pct(c.y, AH), pct(c.w, AW), pct(c.h, AH), c.w < 230 || c.h < 160 ? 's' : c.w < 380 ? 'm' : 'l']),
+    c: cells.filter((c) => !c.item.off).map((c) => [c.item.k, pct(c.x, AW), pct(c.y, AH), pct(c.w, AW), pct(c.h, AH), c.w < 262 || c.h < 160 ? 's' : c.w < 380 ? 'm' : 'l']),
     o: oc ? [pct(oc.x, AW), pct(oc.y, AH), pct(oc.w, AW), pct(oc.h, AH),
       offCount > 1 && oc.w / oc.h > 2.2 ? 'row' : offCount > 2 && oc.w > 330 && oc.h > 220 ? 'grid' : 'col'] : null,
   };

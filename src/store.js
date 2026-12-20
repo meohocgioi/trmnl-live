@@ -58,8 +58,10 @@ export async function recordPoll(env, now = Date.now()) {
   p.push(now);
   await env.KV.put('polls', JSON.stringify(p.slice(-12)));
 }
-// { interval, last, next } (ms) hoặc null nếu chưa đủ dữ liệu
-export function pollSchedule(polls) {
+// Đoán lượt TRMNL lấy dữ liệu kế tiếp từ các lượt đã ghi.
+// TRMNL lấy dữ liệu mỗi khi thiết bị thức dậy (nhịp đều nhưng xê dịch vài phút), nên trả về cả một KHOẢNG:
+//   { interval, last, next, from, to } (ms) — lượt kế rơi vào [from, to]; null nếu chưa đủ dữ liệu
+export function pollSchedule(polls, now = Date.now()) {
   if (!polls || polls.length < 2) return null;
   const d = [];
   for (let i = 1; i < polls.length; i++) {
@@ -69,9 +71,36 @@ export function pollSchedule(polls) {
   if (!d.length) return null;
   d.sort((a, b) => a - b);
   const interval = d[d.length >> 1];
+  // độ xê dịch đã thấy quanh nhịp chính (bỏ các khoảng lệch hẳn, ví dụ có người bấm làm mới tay)
+  const near = d.filter((x) => Math.abs(x - interval) <= Math.max(6 * 60000, interval * 0.2));
+  const clamp = (v) => Math.min(8 * 60000, Math.max(2 * 60000, v));
+  const early = clamp(interval - near[0] + 60000);
+  const late = clamp(near[near.length - 1] - interval + 90000);
   const last = polls[polls.length - 1];
   let next = last + interval;
-  const now = Date.now();
-  while (next < now - 3 * 60000) next += interval; // bỏ lỡ vài lượt (TRMNL ngủ) → nhảy tới lượt kế
-  return { interval, last, next };
+  while (next + late < now) next += interval; // lỡ lượt (TRMNL bỏ lượt / lượt không được ghi) → tính lượt kế
+  return { interval, last, next, from: next - early, to: next + late };
+}
+
+// TRMNL còn đang lấy dữ liệu đều không (hay đang ngủ / tắt)? Chưa biết lịch thì coi như đang thức.
+export function trmnlAwake(sch, now = Date.now()) {
+  return !sch || now - sch.last < sch.interval * 2 + 10 * 60000;
+}
+
+// Bình thường bot chụp hình ngay lúc TRMNL gọi /trmnl (freshShots). Nếu lượt gần nhất KHÔNG kịp (chụp chậm hơn thời gian
+// TRMNL chịu chờ) thì dùng cách dự phòng này: trong khoảng TRMNL sắp lấy dữ liệu, mỗi phút chụp lại 1 lần cho tới khi
+// TRMNL lấy xong → hình TRMNL nhận vẫn mới (~1 phút).
+export function jitDue(sch, cfg, st, now = Date.now()) {
+  if (!sch || !trmnlAwake(sch, now)) return false;
+  const sy = st.sync;
+  if (!sy || !(sy.of > 0) || sy.inTime >= sy.of) return false; // lượt chụp lúc TRMNL gọi vẫn kịp → không cần đón trước
+  if (now < sch.from || now > sch.to) return false;
+  if ((cfg.shotMode || 'screen') !== 'screen') return false;
+  // chỉ tính người có thể lấy được hình (bỏ người đang bị trang chặn và bot đang nghỉ thử)
+  const anyLive = (cfg.users || []).some((id) => {
+    const u = (st.users || {})[id];
+    return u && u.live && flagsOf(cfg, id).screen && !(u.hold && u.hold.until > now);
+  });
+  if (!anyLive) return false;
+  return now - ((st.budget && st.budget.lastShotAt) || 0) > 45000;
 }

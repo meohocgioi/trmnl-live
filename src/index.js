@@ -1,10 +1,7 @@
-import { runCheck } from './check.js';
-import { getConfig, getState, getImage, getPolls, recordPoll, pollSchedule } from './store.js';
+import { runCheck, freshShots } from './check.js';
+import { getConfig, getState, getImage, getPolls, recordPoll, pollSchedule, jitDue } from './store.js';
 import { handleTelegram, setupWebhook } from './telegram.js';
-import { fmtTime, fmtDateTime } from './util.js';
-import { idInfo } from './platforms.js';
-import { MAX_USERS, flagsOf } from './store.js';
-import { computeLayout } from './layout.js';
+import { buildPayload } from './payload.js';
 
 const json = (o, status = 200) =>
   new Response(JSON.stringify(o, null, 2), {
@@ -13,53 +10,11 @@ const json = (o, status = 200) =>
   });
 
 // Dữ liệu cho TRMNL (Polling)
-async function trmnlPayload(env, origin) {
-  const cfg = await getConfig(env);
+async function trmnlPayload(env, origin, fresh = {}) {
   const st = await getState(env);
-  let list = cfg.users.map((id) => ({ id, s: st.users[id] || {} }));
-  if (list.length > MAX_USERS) list = [...list].sort((a, b) => (b.s.live ? 1 : 0) - (a.s.live ? 1 : 0)).slice(0, MAX_USERS);
-
-  const users = list.map(({ id, s }) => {
-    const I = idInfo(id);
-    const f = flagsOf(cfg, id);
-    return {
-      id,
-      screen: f.screen,
-      status: f.status,
-      platform: I.P.name,
-      user: I.display,
-      nickname: s.nickname || I.display,
-      live: !!s.live,
-      // Lỗi tạm thời (< 30 phút) -> vẫn hiện trạng thái cũ, không hiện ???
-      unknown: !!s.unknown && Date.now() - (s.lastOkAt || 0) > 30 * 60000,
-      title: s.title || '',
-      viewers: s.viewers ?? '',
-      image: s.live && s.shotAt ? `${origin}/img/shot/${id}?v=${s.shotAt}` : null,
-      shot_kind: s.shotKind || null,
-      // tỉ lệ rộng/cao của ảnh live (để TRMNL co ô vừa khít ảnh)
-      ar: s.shotW && s.shotH ? Math.round((s.shotW / s.shotH) * 1000) / 1000 : I.plat === 'yt' ? 1.778 : 0.5625,
-      avatar: s.avatarAt ? `${origin}/img/avatar/${id}?v=${s.avatarAt}` : null,
-      checked: fmtTime(s.checkedAt) || '--:--',
-      shot: fmtTime(s.shotAt) || '',
-      since: fmtTime(s.liveSince) || '',
-    };
-  });
-  // Bố cục collage: chỉ người bật Screen mới có ô; thanh trạng thái cho người bật Status
-  const live = users.map((u, i) => ({ i, ar: u.ar, live: u.live, screen: u.screen })).filter((u) => u.live && u.screen);
-  const offCount = users.filter((u) => u.screen && !u.live).length;
-  const hasStatus = users.some((u) => u.status);
-  let layout = null;
-  if (live.length) layout = computeLayout(live.map((l) => ({ i: l.i, ar: l.ar })), offCount, hasStatus);
-  return {
-    updated: fmtDateTime(Date.now()),
-    layout,
-    has_status: hasStatus,
-    screen_count: users.filter((u) => u.screen).length,
-    status_count: users.filter((u) => u.status).length,
-    count: users.length,
-    any_live: users.some((u) => u.live),
-    users,
-  };
+  // hình vừa chụp xong có thể chưa kịp ghi vào trạng thái → ghép vào đây để TRMNL nhận đúng hình mới
+  for (const [id, f] of Object.entries(fresh || {})) if (st.users[id]) Object.assign(st.users[id], f);
+  return buildPayload(await getConfig(env), st, origin);
 }
 
 export default {
@@ -70,9 +25,13 @@ export default {
     if (p === '/' || p === '/health') return json({ ok: true, name: 'trmnl-live' });
 
     if (p === '/trmnl') {
-      ctx.waitUntil(recordPoll(env).catch(() => {}));
+      // Lượt do chính bot gọi để vẽ /preview không tính vào lịch của thiết bị TRMNL
+      ctx.waitUntil((async () => { if (!(await env.KV.get('nopoll'))) await recordPoll(env); })().catch(() => {}));
       ctx.waitUntil(rememberOrigin(env, url.origin).catch(() => {}));
-      return json(await trmnlPayload(env, url.origin));
+      // Có người đang chiếu hình live → chụp lại hình đang phát NGAY LÚC NÀY rồi mới trả lời.
+      // TRMNL chờ tối đa 10 giây, bot tự dừng chờ sau 7 giây (hình chưa kịp thì dùng hình gần nhất, phần còn lại chạy tiếp ở nền).
+      const fresh = await freshShots(env, ctx, { origin: url.origin }).catch((e) => ({ done: {}, error: e.message }));
+      return json(await trmnlPayload(env, url.origin, fresh.done));
     }
 
     const m = p.match(/^\/img\/(shot|avatar)\/([\w.@-]+)$/);
@@ -134,7 +93,7 @@ export default {
     return new Response('Not found', { status: 404 });
   },
 
-  // Cron mỗi phút: nếu có người đang live và TRMNL sắp lấy dữ liệu → kiểm tra + chụp ảnh ngay trước lượt đó
+  // Cron mỗi phút: kiểm tra theo lịch; quanh lúc TRMNL sắp lấy dữ liệu thì chụp lại mỗi phút để hình luôn mới
   async scheduled(event, env, ctx) {
     ctx.waitUntil(tick(env).catch((e) => console.error('tick', e)));
   },
@@ -142,20 +101,9 @@ export default {
 
 async function tick(env) {
   const now = Date.now();
-  const sch = pollSchedule(await getPolls(env));
-  if (sch) {
-    const st = await getState(env);
-    const anyLive = Object.values(st.users || {}).some((u) => u.live);
-    const lead = Math.min(180000, Math.max(80000, ((st.budget && st.budget.avgSec) || 20) * 1000 + 50000));
-    // TRMNL ngừng lấy dữ liệu (đang ngủ / tắt) → không chụp đón lượt nữa
-    const polling = now - sch.last < sch.interval * 2 + 5 * 60000;
-    if (anyLive && polling && now >= sch.next - lead && now < sch.next + 60000) {
-      const key = 'jit:' + Math.round(sch.next / 60000);
-      if (!(await env.KV.get(key))) {
-        await env.KV.put(key, '1', { expirationTtl: 600 });
-        return runCheck(env, { force: true, jit: true });
-      }
-    }
+  const sch = pollSchedule(await getPolls(env), now);
+  if (sch && now >= sch.from && now <= sch.to) {
+    if (jitDue(sch, await getConfig(env), await getState(env), now)) return runCheck(env, { force: true, jit: true });
   }
   return runCheck(env);
 }

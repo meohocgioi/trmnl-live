@@ -7,12 +7,17 @@ on:
         description: 'Id TikTok cần thử, cách nhau bằng dấu cách (bỏ trống = danh sách mặc định)'
         required: false
         default: ''
+      sim:
+        description: 'Id (cách nhau bằng dấu phẩy, tối đa 4) cho bài giả lập TRMNL lấy dữ liệu'
+        required: false
+        default: 'tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official'
 
 jobs:
   lab:
     runs-on: ubuntu-latest
     env:
       IDS: ${{ inputs.ids }}
+      SIM: ${{ inputs.sim }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
@@ -44,6 +49,8 @@ jobs:
             python3 -c "import json;d=json.load(open('rc.json'));u=d['user'];print('RUNCHECK','$ID',json.dumps({k:u.get(k) for k in ['live','source','shotKind','shotVia','shotW','shotH','shotError']},ensure_ascii=False),'img',d.get('img'),'budget',d.get('budget'))" 2>/dev/null || { echo "RUNCHECK $ID ?? $(head -c 200 rc.json)"; }
             grep -q '"shotVia": "stream"' rc.json && break
           done
+          # Giả lập TRMNL lấy dữ liệu: /trmnl của bot chính phải chụp hình mới rồi trả lời trong vòng ~7 giây (TRMNL chờ 10 giây)
+          echo "=== TRMNLSIM"; call "$B/trmnlsim?$K&n=2&ids=$(q "${SIM:-tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official}")" > sim.json; cat sim.json | head -c 6000; echo
           # YouTube: trang bị chặn / không phát được thì phải dừng sớm và báo rõ lý do
           for H in LofiGirl aljazeeraenglish SkyNews; do
             VID=$(call "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null); [ -n "$VID" ] && { echo "YT live: $H $VID"; break; }

@@ -115,11 +115,11 @@ const GRAB = async (u, max, ms) => {
 };
 
 // Cách "stream": lấy 1 khung hình từ luồng mà trang live đang tải
-async function streamShot(page, flvs, getDecoder) {
+async function streamShot(page, flvs, getDecoder, tries = 28) {
   // 1) link luồng của phòng: có sẵn trong dữ liệu trang ngay khi trang tải xong (không phải chờ).
   //    Dự phòng: link luồng mà trang tự tải (sau 1,5s), rồi dò chung trong dữ liệu trang (sau 3s). Tối đa ~7s.
   let cands = [];
-  for (let i = 0; i < 28 && !cands.length; i++) {
+  for (let i = 0; i < tries && !cands.length; i++) {
     cands = (await page.evaluate(ROOM_STREAMS).catch(() => [])) || [];
     if (!cands.length && i >= 6 && flvs.length) cands = [...flvs];
     if (!cands.length && i >= 12 && i % 6 === 0) cands = (await page.evaluate(FIND_FLV).catch(() => [])) || [];
@@ -296,7 +296,7 @@ async function captureVideo(page) {
 
 /**
  * Lấy hình nhiều phòng live trong 1 lần mở trình duyệt.
- * targets: [{ id, url, cookie, domain, stream }]   stream=true → TikTok: lấy hình từ luồng .flv của phòng
+ * targets: [{ id, url, cookie, domain, stream, quick, streamOnly }]   stream=true → TikTok: lấy hình từ luồng .flv của phòng
  * opts.origin: địa chỉ công khai của Worker (nơi có trang giải mã /ff/)
  * Trả: { id: { img, type, via } | { error, blocked? } }   blocked=true: trang từ chối/không phát được → nên giãn lượt thử
  */
@@ -339,9 +339,12 @@ export async function shootAll(browser, targets, opts = {}) {
       await page.goto(t.url, { waitUntil: 'domcontentloaded', timeout: 25000 });
       let streamErr = null;
       if (t.stream) {
-        const r = await streamShot(page, flvs, getDecoder).catch((e) => ({ error: e.message }));
+        // t.quick: lượt chụp đón TRMNL chỉ có vài giây → chờ link luồng tối đa ~2,5s thay vì ~7s
+        const r = await streamShot(page, flvs, getDecoder, t.quick ? 10 : 28).catch((e) => ({ error: e.message }));
         if (r.img) { results[t.id] = r; return; }
         streamErr = r.error;
+        // t.streamOnly: không thử cách chụp trang (chậm) khi luồng không lấy được
+        if (t.streamOnly) { results[t.id] = { error: streamErr }; return; }
         // Trình duyệt không tự phát được H.264 thì chụp trang cũng không ra hình → dừng ở đây
         const canPlay = await page
           .evaluate(() => !!(window.MediaSource && MediaSource.isTypeSupported('video/mp4; codecs="avc1.64001f"')))
@@ -362,11 +365,16 @@ export async function shootAll(browser, targets, opts = {}) {
     } catch (e) {
       results[t.id] = { error: e.message };
     } finally {
+      // opts.onResult(id, kết quả): báo ngay khi xong từng người (song song với việc đóng trang)
+      // → bên gọi lưu hình luôn, không phải chờ cả lượt.
+      const told = opts.onResult ? Promise.resolve().then(() => opts.onResult(t.id, results[t.id])).catch(() => {}) : null;
       await page.close().catch(() => {});
+      if (told) await told;
     }
   };
-  // Tối đa 2 trang cùng lúc → nhanh hơn, ảnh mới hơn
+  // Mặc định 2 trang cùng lúc (opts.parallel: tối đa 4) → nhanh hơn, ảnh mới hơn.
+  const n = Math.max(1, Math.min(4, opts.parallel || 2));
   const queue = [...targets];
-  await Promise.all([0, 1].map(async () => { for (let t; (t = queue.shift()); ) await one(t); }));
+  await Promise.all(Array.from({ length: n }, async () => { for (let t; (t = queue.shift()); ) await one(t); }));
   return results;
 }

@@ -3,6 +3,7 @@ import puppeteer from '@cloudflare/puppeteer';
 import { checkLive as ytCheck } from '../src/youtube.js';
 import { screenshotTargets } from '../src/shot.js';
 import { runCheck } from '../src/check.js';
+import main from '../src/index.js';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
 function strs(b) {
@@ -156,6 +157,54 @@ async function run(req, env) {
     const img = await senv.KV.getWithMetadata('img:shot:' + id, 'arrayBuffer');
     delete u.avatar;
     return new Response(JSON.stringify({ user: u, budget: r.st.budget, img: img.value ? { bytes: img.value.byteLength, meta: img.metadata } : null }, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
+  // Giả lập đúng lượt TRMNL lấy dữ liệu: gọi thẳng /trmnl của bot chính (src/index.js) trên vùng KV riêng "labrun:".
+  // Trước đó chạy 1 vòng kiểm tra để biết ai đang live, rồi đánh dấu hình là "cũ" để /trmnl phải chụp lại → đo thời gian trả lời.
+  if (url0.pathname === '/trmnlsim') {
+    const ids = (url0.searchParams.get('ids') || '').split(',').filter(Boolean);
+    const pre = 'labrun:';
+    const kv = env.KV;
+    const senv = {
+      BROWSER: env.BROWSER,
+      KV: {
+        get: (k, ...a) => kv.get(pre + k, ...a),
+        put: (k, v, o = {}) => kv.put(pre + k, v, { ...o, expirationTtl: 86400 }),
+        delete: (k) => kv.delete(pre + k),
+        getWithMetadata: (k, ...a) => kv.getWithMetadata(pre + k, ...a),
+      },
+    };
+    await senv.KV.put('config', JSON.stringify({ users: ids, intervalMin: 10, shotMode: 'screen', notify: false, plan: 'paid', browserDailySec: 2400, flags: {} }));
+    await senv.KV.delete('state');
+    const r0 = await runCheck(senv, { force: true, forceShot: true, origin: url0.origin });
+    const st0 = r0.st;
+    const first = Object.fromEntries(ids.map((id) => [id, { live: st0.users[id]?.live, kind: st0.users[id]?.shotKind, via: st0.users[id]?.shotVia, err: st0.users[id]?.shotError }]));
+    for (const id of ids) if (st0.users[id] && st0.users[id].shotAt) st0.users[id].shotAt -= 10 * 60000; // coi như hình đã cũ 10 phút
+    const oldAt = Object.fromEntries(ids.map((id) => [id, st0.users[id]?.shotAt || null]));
+    await senv.KV.put('state', JSON.stringify(st0));
+    const waits = [];
+    const ctx = { waitUntil: (p) => waits.push(Promise.resolve(p).catch(() => {})) };
+    const runs = [];
+    for (let k = 0; k < Number(url0.searchParams.get('n') || 1); k++) {
+      if (k) { // lượt sau: lại coi hình là cũ
+        const s = JSON.parse(await senv.KV.get('state'));
+        for (const id of ids) if (s.users[id] && s.users[id].shotAt) s.users[id].shotAt -= 10 * 60000;
+        await senv.KV.put('state', JSON.stringify(s));
+      }
+      const t0 = Date.now();
+      const res = await main.fetch(new Request(url0.origin + '/trmnl'), senv, ctx);
+      const tookMs = Date.now() - t0;
+      const payload = await res.json();
+      await Promise.all(waits.splice(0));
+      const s1 = JSON.parse(await senv.KV.get('state'));
+      runs.push({
+        tookMs, status: res.status,
+        users: payload.users.map((u) => ({ id: u.id, live: u.live, screen: u.screen, status: u.status, image: u.image ? u.image.replace(/^.*\/img/, '/img') : null, ar: u.ar })),
+        layout: payload.layout && { sb: payload.layout.sb, sw: payload.layout.sw, cells: payload.layout.cells.length, off: !!payload.layout.off },
+        sync: s1.sync, budget: s1.budget,
+      });
+    }
+    const polls = await senv.KV.get('polls');
+    return new Response(JSON.stringify({ first, oldAt, runs, polls }, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
   // Xem dữ liệu trang live TikTok: link luồng nằm ở đâu (đường dẫn JSON) và trang tự tải luồng nào
   if (url0.pathname === '/ttstate') {
