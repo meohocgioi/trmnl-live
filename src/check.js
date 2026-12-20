@@ -4,7 +4,7 @@ import { checkLive as ytCheck } from './youtube.js';
 import { checkLive as fbCheck } from './facebook.js';
 import { idInfo } from './platforms.js';
 import { screenshotTargets, browserUsedSec } from './shot.js';
-import { getConfig, getState, saveState, putImage, flagsOf, getPolls, pollSchedule, trmnlAwake, MAX_USERS } from './store.js';
+import { getConfig, getState, saveState, putImage, flagsOf, getPolls, pollSchedule, trmnlAwake, MAX_USERS, getFresh, saveFresh, usedBrowserSec } from './store.js';
 import { notifyEvents } from './telegram.js';
 import { imgSize, fmtTime } from './util.js';
 
@@ -110,7 +110,7 @@ export async function runCheck(env, opts = {}) {
   if (env.BROWSER && cfg.shotMode === 'screen' && live.length) {
     const real = await browserUsedSec(env);
     if (real != null) st.budget.cfSec = Math.round(real);
-    const usedSec = real != null ? real : st.budget.ms / 1000;
+    const usedSec = real != null ? real : usedBrowserSec(st, day);
     const avg = st.budget.avgSec || 18;
     const sch = pollSchedule(await getPolls(env), now);
     st.trmnl = sch ? { interval: sch.interval, next: sch.next, from: sch.from, to: sch.to } : null;
@@ -256,8 +256,7 @@ export async function freshShots(env, ctx, opts = {}) {
   const st = await getState(env);
   const now = Date.now();
   const day = new Date(now).toISOString().slice(0, 10);
-  const usedSec = st.budget && st.budget.day === day ? (st.budget.ms || 0) / 1000 : 0;
-  if (usedSec >= cfg.browserDailySec) return { done: {}, skipped: 'hết trần trình duyệt hôm nay' };
+  if (usedBrowserSec(st, day) >= cfg.browserDailySec) return { done: {}, skipped: 'hết trần trình duyệt hôm nay' };
 
   const targets = [];
   for (const id of cfg.users.slice(0, MAX_USERS)) {
@@ -290,25 +289,21 @@ export async function freshShots(env, ctx, opts = {}) {
         done[id] = { shotAt: Date.now(), shotW: sz?.w || x.w || null, shotH: sz?.h || x.h || null, shotKind: 'screen', shotVia: x.via || null, shotError: null };
       },
     });
-    // Ghi trạng thái: đọc lại bản mới nhất (lượt kiểm tra khác có thể vừa ghi) rồi chỉ sửa phần ảnh
-    const s2 = await getState(env);
+    // Ghi kết quả vào khoá riêng "fresh" (không đụng "state" của lượt kiểm tra) — getState() tự ghép lại
+    const f = await getFresh(env);
     const d2 = new Date().toISOString().slice(0, 10);
-    if (!s2.budget || s2.budget.day !== d2) s2.budget = { day: d2, ms: 0 };
-    s2.budget.ms += r.ms;
-    for (const t of targets) {
-      const u = s2.users[t.id];
-      if (!u) continue;
-      u.shotTriedAt = now;
-      if (done[t.id]) { Object.assign(u, done[t.id]); delete u.hold; }
-    }
     const inTime = Object.values(done).filter((d) => d.shotAt <= deadline).length;
-    if (Object.keys(done).length) {
-      s2.budget.lastShotAt = Date.now();
-      s2.budget.avgSec = Math.round(((s2.budget.avgSec || 18) * 0.7 + (r.ms / 1000) * 0.3) * 10) / 10;
-    }
-    // Kết quả lượt đón TRMNL gần nhất: kịp mấy / mấy người. Không kịp → các lượt sau bot chụp đón trước theo lịch (jitDue)
-    s2.sync = { at: now, of: targets.length, inTime, ms: r.ms };
-    await saveState(env, s2);
+    const users = { ...(f.users || {}) };
+    for (const id of Object.keys(users)) if (!cfg.users.includes(id)) delete users[id];
+    Object.assign(users, done);
+    await saveFresh(env, {
+      day: d2,
+      ms: (f.day === d2 ? f.ms || 0 : 0) + r.ms,
+      users,
+      lastShotAt: Object.keys(done).length ? Date.now() : f.lastShotAt || 0,
+      // Kết quả lượt gần nhất: kịp mấy / mấy người. Không kịp → các lượt sau bot chụp đón trước theo lịch (jitDue)
+      sync: { at: now, of: targets.length, inTime, ms: r.ms },
+    });
     console.log('shots@trmnl', JSON.stringify(Object.fromEntries(Object.entries(r.results).map(([k, x]) => [k, x.img ? `${x.via} ${x.img.length}B` : x.error]))), `${r.ms}ms`, `kịp ${inTime}/${targets.length}`);
   })();
   inflightDone = done;

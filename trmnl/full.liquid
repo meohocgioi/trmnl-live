@@ -23,7 +23,7 @@
       </div>
       {% endfor %}
       {% if layout.off %}
-      <div class="slot offb ob-{{ layout.off.dir }} oc{{ n | minus: nl }}" style="left:{{ layout.off.x }}%;top:{{ layout.off.y }}%;width:{{ layout.off.w }}%;height:{{ layout.off.h }}%;">
+      <div class="slot offb ob-{{ layout.off.dir }}" style="left:{{ layout.off.x }}%;top:{{ layout.off.y }}%;width:{{ layout.off.w }}%;height:{{ layout.off.h }}%;">
         {% for u in users limit:4 %}{% unless u.live or u.screen == false %}
         <div class="off-cell">
           {% if u.avatar %}<img class="image-dither off-ava" src="{{ u.avatar }}">{% endif %}
@@ -62,7 +62,7 @@
     </div>
     {% endif %}
     {% if side %}
-    <div class="sbs r{{ sc }}{% if layout.sw < 30 %} nar{% elsif layout.sw > 40 %} wide{% endif %}" style="width:calc({{ layout.sw }}% - 8px);">
+    <div class="sbs{% if layout.sw < 30 %} nar{% elsif layout.sw > 40 %} wide{% endif %}" style="width:calc({{ layout.sw }}% - 8px);">
       {% for u in users limit:4 %}{% unless u.status == false %}
       <div class="sbs-row{% if u.live %} on{% endif %}">
         {% if u.avatar %}<img class="image-dither sbs-ava" src="{{ u.avatar }}">{% endif %}

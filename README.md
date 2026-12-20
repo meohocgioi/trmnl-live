@@ -59,6 +59,20 @@ Thư mục `public/ff/` chứa trang giải mã; `scripts/prep-ff.mjs` (tự ch�
 
 Mã xử lý nằm ở `src/shot-core.js` (không phụ thuộc Cloudflare, chạy thử được với Chrome thường + `puppeteer-core`).
 
+## Khi nào bot lấy hình
+TRMNL lấy dữ liệu của plugin ngay trước khi tới lượt plugin hiện trên thiết bị (vài phút trước khi hình lên màn hình), không theo đồng hồ cố định.
+- **Lúc TRMNL gọi `/trmnl`**: nếu có người TikTok đang live (bật Screen), bot lấy 1 khung hình mới rồi mới trả lời. TRMNL chờ tối đa 10 giây, nên bot dừng chờ sau 7 giây: hình nào chưa kịp thì lần này dùng hình gần nhất, phần còn lại chạy tiếp ở nền. Kết quả ghi vào khoá KV `fresh` (riêng với `state` của các lượt kiểm tra, để hai bên không ghi đè nhau).
+- **Dự phòng**: nếu lượt trên không kịp, các lượt sau bot chụp đón trước theo lịch đoán từ các lần TRMNL đã gọi (`pollSchedule` / `jitDue` trong `src/store.js`).
+- **Lượt kiểm tra thường** (theo "Kiểm tra mỗi N phút"): chụp mỗi lượt khi TRMNL đang thức, 30 phút/lần khi TRMNL ngủ.
+- **`/preview`**: kiểm tra + chụp hình mới trước, rồi mới nhờ TRMNL vẽ.
+
+## Cách chia ô trên TRMNL
+Mỗi người chỉ hiện **một lần** (`src/payload.js`):
+- đang live + bật Screen → ô hình live (thanh tiêu đề của ô đã ghi LIVE + số người xem);
+- không có ô hình + bật Status → một dòng ở phần trạng thái;
+- không ai chiếu hình live → người bật Screen hiện thẻ OFFLINE lớn.
+Bảng bố cục tính sẵn: `node scripts/gen-layouts.mjs` (chạy ~8 phút) → `src/layouts.json`.
+
 ## Giới hạn gói Free
 - Browser Rendering: 10 phút/ngày → bot tự dừng chụp màn hình ở 540s và chuyển sang ảnh cover.
 - KV: 1.000 lượt ghi/ngày → kiểm tra mỗi 10 phút (mặc định) là an toàn.

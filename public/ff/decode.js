@@ -58,7 +58,8 @@
       if (err) { try { ff.terminate(); } catch {} ffP = null; } // lõi wasm hỏng → lần sau nạp lại
       return { ok: false, code, err, log, tLoad, tDec };
     }
-    // Cắt dải trơn (đen/trắng) quanh hình rồi nén JPEG
+    // Cắt dải đen/trắng thật sự trơn quanh hình (viền của video dọc/ngang) rồi nén JPEG.
+    // Chỉ cắt khi cả hàng/cột gần như thuần đen hoặc thuần trắng → cảnh tối có chữ/hình ở mép không bị cắt mất.
     const bmp = await createImageBitmap(new Blob([out], { type: 'image/png' }));
     const W = bmp.width, H = bmp.height;
     const c = document.createElement('canvas');
@@ -70,7 +71,8 @@
       const v = [];
       for (let i = 0; i < len; i += 3) { const p = at(i) * 4; v.push((d[p] + d[p + 1] + d[p + 2]) / 3); }
       const s = [...v].sort((a, b) => a - b), med = s[s.length >> 1];
-      return v.filter((x) => Math.abs(x - med) < 28).length >= v.length * 0.94;
+      if (med > 24 && med < 232) return false;
+      return v.filter((x) => Math.abs(x - med) >= 12).length <= Math.max(1, v.length * 0.005);
     };
     const row = (y) => flat(W, (x) => y * W + x);
     const col = (x) => flat(H, (y) => y * W + x);

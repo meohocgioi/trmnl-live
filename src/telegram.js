@@ -102,7 +102,7 @@ const BACK_KB = [[{ text: '⬅️ Menu', callback_data: 'menu' }]];
 function budgetLine(cfg, st) {
   const today = new Date().toISOString().slice(0, 10);
   const b = st.budget && st.budget.day === today ? st.budget : {};
-  const used = b.cfSec != null ? b.cfSec : Math.round((b.ms || 0) / 1000);
+  const used = b.cfSec != null ? b.cfSec : Math.round(((b.ms || 0) + (b.syncMs || 0)) / 1000);
   const t = st.trmnl;
   const sched = t && t.next
     ? `\n📟 TRMNL lấy dữ liệu ~${Math.round(t.interval / 60000)} phút/lần, lần tới ~<b>${fmtTime(t.next)}</b> → quanh giờ đó bot chụp lại mỗi phút để hình luôn mới`
@@ -112,7 +112,7 @@ function budgetLine(cfg, st) {
 
 function budgetSec(st) {
   const today = new Date().toISOString().slice(0, 10);
-  return st.budget && st.budget.day === today ? Math.round(st.budget.ms / 1000) : 0;
+  return st.budget && st.budget.day === today ? Math.round(((st.budget.ms || 0) + (st.budget.syncMs || 0)) / 1000) : 0;
 }
 
 function userBlock(id, s, now) {

@@ -31,9 +31,41 @@ export async function saveConfig(env, cfg) {
   await env.KV.put('config', JSON.stringify(cfg));
 }
 
+// Trạng thái = khoá "state" (do các lượt kiểm tra ghi) + khoá "fresh" (do lượt chụp lúc TRMNL lấy dữ liệu ghi).
+// Hai nơi ghi hai khoá khác nhau nên không bên nào ghi đè mất dữ liệu của bên kia khi chạy cùng lúc.
 export async function getState(env) {
-  const s = await env.KV.get('state', 'json');
-  return { lastRun: 0, users: {}, budget: { day: '', ms: 0 }, ...(s || {}) };
+  const [s, f] = await Promise.all([env.KV.get('state', 'json'), env.KV.get('fresh', 'json')]);
+  return mergeFresh({ lastRun: 0, users: {}, budget: { day: '', ms: 0 }, ...(s || {}) }, f);
+}
+
+// Ghép hình mới hơn (và kết quả lượt chụp-lúc-TRMNL-gọi) vào trạng thái
+export function mergeFresh(st, f) {
+  if (!f) return st;
+  for (const [id, x] of Object.entries(f.users || {})) {
+    const u = st.users[id];
+    if (!u || !x || !(x.shotAt > (u.shotAt || 0))) continue;
+    Object.assign(u, x, { shotError: null });
+    delete u.hold;
+  }
+  if (f.sync) st.sync = f.sync;
+  st.budget = st.budget || { day: '', ms: 0 };
+  // thời gian trình duyệt của các lượt chụp-lúc-TRMNL-gọi trong ngày (tính riêng, cộng khi xét trần)
+  st.budget.syncMs = f.day && f.day === st.budget.day ? f.ms || 0 : 0;
+  if (f.lastShotAt > (st.budget.lastShotAt || 0)) st.budget.lastShotAt = f.lastShotAt;
+  return st;
+}
+
+export async function getFresh(env) {
+  return (await env.KV.get('fresh', 'json')) || {};
+}
+export async function saveFresh(env, f) {
+  await env.KV.put('fresh', JSON.stringify(f));
+}
+
+// Giây trình duyệt đã dùng hôm nay (lượt kiểm tra + lượt chụp lúc TRMNL gọi)
+export function usedBrowserSec(st, day = new Date().toISOString().slice(0, 10)) {
+  const b = st.budget || {};
+  return b.day === day ? ((b.ms || 0) + (b.syncMs || 0)) / 1000 : 0;
 }
 
 export async function saveState(env, st) {

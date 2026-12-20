@@ -175,6 +175,7 @@ async function run(req, env) {
     };
     await senv.KV.put('config', JSON.stringify({ users: ids, intervalMin: 10, shotMode: 'screen', notify: false, plan: 'paid', browserDailySec: 2400, flags: {} }));
     await senv.KV.delete('state');
+    await senv.KV.delete('fresh');
     const r0 = await runCheck(senv, { force: true, forceShot: true, origin: url0.origin });
     const st0 = r0.st;
     const first = Object.fromEntries(ids.map((id) => [id, { live: st0.users[id]?.live, kind: st0.users[id]?.shotKind, via: st0.users[id]?.shotVia, err: st0.users[id]?.shotError }]));
@@ -185,22 +186,25 @@ async function run(req, env) {
     const ctx = { waitUntil: (p) => waits.push(Promise.resolve(p).catch(() => {})) };
     const runs = [];
     for (let k = 0; k < Number(url0.searchParams.get('n') || 1); k++) {
-      if (k) { // lượt sau: lại coi hình là cũ
+      if (k) { // lượt sau: lại coi hình là cũ (cả trong "state" lẫn "fresh")
         const s = JSON.parse(await senv.KV.get('state'));
         for (const id of ids) if (s.users[id] && s.users[id].shotAt) s.users[id].shotAt -= 10 * 60000;
         await senv.KV.put('state', JSON.stringify(s));
+        const f = JSON.parse((await senv.KV.get('fresh')) || '{}');
+        for (const id of ids) if (f.users && f.users[id]) f.users[id].shotAt -= 10 * 60000;
+        await senv.KV.put('fresh', JSON.stringify(f));
       }
       const t0 = Date.now();
       const res = await main.fetch(new Request(url0.origin + '/trmnl'), senv, ctx);
       const tookMs = Date.now() - t0;
       const payload = await res.json();
       await Promise.all(waits.splice(0));
-      const s1 = JSON.parse(await senv.KV.get('state'));
+      const f1 = JSON.parse((await senv.KV.get('fresh')) || '{}');
       runs.push({
         tookMs, status: res.status,
         users: payload.users.map((u) => ({ id: u.id, live: u.live, screen: u.screen, status: u.status, image: u.image ? u.image.replace(/^.*\/img/, '/img') : null, ar: u.ar })),
         layout: payload.layout && { sb: payload.layout.sb, sw: payload.layout.sw, cells: payload.layout.cells.length, off: !!payload.layout.off },
-        sync: s1.sync, budget: s1.budget,
+        sync: f1.sync, freshMs: f1.ms, freshUsers: Object.keys(f1.users || {}),
       });
     }
     const polls = await senv.KV.get('polls');
