@@ -4,7 +4,7 @@ compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
 workers_dev = true
 
-# Chạy mỗi phút: bên trong tự bỏ qua nếu chưa tới "interval" đặt trong bot, và chụp ảnh ngay trước lượt TRMNL lấy dữ liệu
+# Chạy mỗi phút: bên trong tự bỏ qua nếu chưa tới "interval" đặt trong bot (hình cho TRMNL được chụp ngay lúc TRMNL gọi /trmnl)
 [triggers]
 crons = ["* * * * *"]
 

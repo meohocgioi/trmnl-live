@@ -105,7 +105,7 @@ function budgetLine(cfg, st) {
   const used = b.cfSec != null ? b.cfSec : Math.round(((b.ms || 0) + (b.syncMs || 0)) / 1000);
   const t = st.trmnl;
   const sched = t && t.next
-    ? `\n📟 TRMNL lấy dữ liệu ~${Math.round(t.interval / 60000)} phút/lần, lần tới ~<b>${fmtTime(t.next)}</b> → quanh giờ đó bot chụp lại mỗi phút để hình luôn mới`
+    ? `\n📟 TRMNL lấy dữ liệu ~${Math.round(t.interval / 60000)} phút/lần, lần tới ~<b>${fmtTime(t.next)}</b> → lúc đó bot chụp hình mới rồi mới trả dữ liệu`
     : b.everyMin ? ` · chụp tự động ~${b.everyMin} phút/lần` : '';
   return `🖥 Trình duyệt hôm nay: <b>${used}s</b> / ${cfg.browserDailySec}s` + sched;
 }
