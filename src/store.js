@@ -126,6 +126,7 @@ export function jitDue(sch, cfg, st, now = Date.now()) {
   if (!sch || !trmnlAwake(sch, now)) return false;
   const sy = st.sync;
   if (!sy || !(sy.of > 0) || sy.inTime >= sy.of) return false; // lượt chụp lúc TRMNL gọi vẫn kịp → không cần đón trước
+  if (!(now - sy.at < sch.interval * 2 + 10 * 60000)) return false; // kết quả đó đã cũ (phiên live trước) → bỏ qua
   if (now < sch.from || now > sch.to) return false;
   if ((cfg.shotMode || 'screen') !== 'screen') return false;
   // chỉ tính người có thể lấy được hình (bỏ người đang bị trang chặn và bot đang nghỉ thử)
