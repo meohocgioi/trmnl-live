@@ -176,9 +176,14 @@ async function run(req, env) {
     await senv.KV.put('config', JSON.stringify({ users: ids, intervalMin: 10, shotMode: 'screen', notify: false, plan: 'paid', browserDailySec: 2400, flags: {} }));
     await senv.KV.delete('state');
     await senv.KV.delete('fresh');
-    const r0 = await runCheck(senv, { force: true, forceShot: true, origin: url0.origin });
+    let r0 = await runCheck(senv, { force: true, forceShot: true, origin: url0.origin });
+    // TikTok đôi lúc chặn 1 lượt hỏi trạng thái → hỏi lại (tối đa 2 lần) để bài thử có người đang live
+    for (let k = 0; k < 2 && ids.some((id) => r0.st.users[id]?.unknown); k++) {
+      await new Promise((r) => setTimeout(r, 4000));
+      r0 = await runCheck(senv, { force: true, forceShot: true, origin: url0.origin });
+    }
     const st0 = r0.st;
-    const first = Object.fromEntries(ids.map((id) => [id, { live: st0.users[id]?.live, kind: st0.users[id]?.shotKind, via: st0.users[id]?.shotVia, err: st0.users[id]?.shotError }]));
+    const first = Object.fromEntries(ids.map((id) => [id, { live: st0.users[id]?.live, unknown: st0.users[id]?.unknown, checkErr: st0.users[id]?.error, kind: st0.users[id]?.shotKind, via: st0.users[id]?.shotVia, err: st0.users[id]?.shotError }]));
     for (const id of ids) if (st0.users[id] && st0.users[id].shotAt) st0.users[id].shotAt -= 10 * 60000; // coi như hình đã cũ 10 phút
     const oldAt = Object.fromEntries(ids.map((id) => [id, st0.users[id]?.shotAt || null]));
     await senv.KV.put('state', JSON.stringify(st0));
