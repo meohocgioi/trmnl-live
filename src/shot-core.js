@@ -166,7 +166,7 @@ const NOPLAY_MSG = 'YouTube báo trình duyệt của bot không phát được 
 
 // Trang xem video đang ở trạng thái nào: 'ok' (video đang phát) | 'bot' (YouTube hỏi "not a bot")
 // | 'noplay' (YouTube báo trình duyệt không phát được) | null (hết thời gian chờ)
-function waitState(page, ms = 15000) {
+export function waitState(page, ms = 15000) {
   return page
     .waitForFunction(
       () => {
@@ -183,7 +183,7 @@ function waitState(page, ms = 15000) {
 }
 
 // Cách "page": video đang phát trong trang → chụp đúng khung video (ẩn popup/lớp phủ, cắt viền trơn)
-async function captureVideo(page) {
+export async function captureVideo(page) {
   await page.keyboard.press('Escape').catch(() => {}); // đóng popup đăng nhập nếu có
   await sleep(1500);
   await page.evaluate(DISMISS).catch(() => {});

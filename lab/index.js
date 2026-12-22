@@ -2,6 +2,7 @@
 import puppeteer from '@cloudflare/puppeteer';
 import { checkLive as ytCheck } from '../src/youtube.js';
 import { screenshotTargets } from '../src/shot.js';
+import { waitState, captureVideo } from '../src/shot-core.js';
 import { runCheck } from '../src/check.js';
 import main from '../src/index.js';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
@@ -255,6 +256,75 @@ async function run(req, env) {
       await browser.close().catch(() => {});
     }
     return new Response(JSON.stringify(out, null, 1), { headers: { 'content-type': 'application/json; charset=utf-8' } });
+  }
+  // YouTube: trình duyệt này phát được kiểu video nào, trang live ở trạng thái nào,
+  // và trang có gửi kèm ảnh xem trước của buổi live (storyboard — ảnh nhỏ hiện khi rê chuột trên thanh thời gian) không.
+  // Mở trang như người xem bình thường; YouTube hỏi "not a bot" thì dừng, không làm gì thêm.
+  if (url0.pathname === '/ytprobe') {
+    const vid = url0.searchParams.get('v');
+    const lab = url0.searchParams.get('lab') === '1';
+    const out = { vid, lab };
+    const t0 = Date.now();
+    const browser = await puppeteer.launch(env.BROWSER, lab ? { lab: true } : {});
+    try {
+      out.chrome = await browser.version().catch((e) => 'ERR ' + e.message);
+      const page = await browser.newPage();
+      await page.setViewport({ width: 1280, height: 900 });
+      await page.setCookie({ name: 'SOCS', value: 'CAI', domain: '.youtube.com', path: '/' }, { name: 'CONSENT', value: 'YES+1', domain: '.youtube.com', path: '/' });
+      await page.goto(`https://www.youtube.com/watch?v=${vid}`, { waitUntil: 'domcontentloaded', timeout: 25000 });
+      out.codecs = await page.evaluate(() => {
+        const c = (t) => { try { return MediaSource.isTypeSupported(t); } catch { return null; } };
+        return { h264: c('video/mp4; codecs="avc1.4d401f"'), aac: c('audio/mp4; codecs="mp4a.40.2"'), vp9: c('video/webm; codecs="vp9"'), av1: c('video/mp4; codecs="av01.0.05M.08"'), opus: c('audio/webm; codecs="opus"') };
+      });
+      out.state = await waitState(page, 15000);
+      out.page = await page.evaluate(() => {
+        const p = window.ytInitialPlayerResponse || {};
+        const mf = (p.microformat && p.microformat.playerMicroformatRenderer) || {};
+        const sb = p.storyboards || {};
+        return {
+          status: p.playabilityStatus && p.playabilityStatus.status,
+          reason: p.playabilityStatus && p.playabilityStatus.reason,
+          isLive: p.videoDetails && p.videoDetails.isLive,
+          latency: p.videoDetails && p.videoDetails.latencyClass,
+          live: mf.liveBroadcastDetails,
+          storyboard: (sb.playerLiveStoryboardSpecRenderer || sb.playerStoryboardSpecRenderer || {}).spec || null,
+          storyboardKind: Object.keys(sb)[0] || null,
+          segSec: [...new Set(((p.streamingData && p.streamingData.adaptiveFormats) || []).map((f) => f.targetDurationSec))],
+          types: [...new Set(((p.streamingData && p.streamingData.adaptiveFormats) || []).map((f) => (f.mimeType || '').replace(/^.*codecs="([^".]+).*$/, '$1')))],
+        };
+      });
+      if (out.state === 'ok') {
+        const x = await captureVideo(page);
+        if (x.img) { out.shotKey = `lab:ytshot:${vid}`; out.shotBytes = x.img.length; await env.KV.put(out.shotKey, x.img, { expirationTtl: 86400 }); } else out.shotErr = x.error;
+      }
+      out.msBrowser = Date.now() - t0;
+    } finally {
+      await browser.close().catch(() => {});
+    }
+    // Ảnh xem trước: mẫu link do chính trang gửi: "https://i.ytimg.com/sb/<id>/storyboard_live_…/M$M.jpg?rs=…#rộng#cao#cột#hàng"
+    // Mỗi tấm M chứa cột×hàng ô, mỗi ô là 1 đoạn (segSec giây) của buổi live → tấm mới nhất ≈ (bây giờ − lúc bắt đầu) / segSec / (cột×hàng)
+    const pg = out.page || {};
+    if (out.state !== 'bot' && pg.status === 'OK' && pg.storyboardKind === 'playerLiveStoryboardSpecRenderer' && pg.storyboard) {
+      const [tpl, w, h, cols, rows] = pg.storyboard.split('#');
+      const per = Number(cols) * Number(rows);
+      const seg = pg.segSec.find((x) => x > 0) || 5;
+      const start = pg.live && Date.parse(pg.live.startTimestamp);
+      out.sb = { w: Number(w), h: Number(h), cols: Number(cols), rows: Number(rows), seg, tries: [] };
+      if (start) {
+        const guess = Math.floor((Date.now() - start) / 1000 / seg / per);
+        out.sb.guess = guess;
+        for (const d of [1, 0, -1, -2, -3, -5, -8, -12]) {
+          const m = guess + d;
+          if (m < 0) break;
+          const r = await fetch(tpl.replace('$M', String(m)));
+          const b = r.ok ? await r.arrayBuffer() : null;
+          out.sb.tries.push(`${m}:${r.status}:${b ? b.byteLength : 0}`);
+          if (r.status === 403) break; // máy chủ ảnh từ chối → thôi
+          if (b && b.byteLength > 1500) { out.sb.key = `lab:ytsb:${vid}`; await env.KV.put(out.sb.key, b, { expirationTtl: 86400 }); break; }
+        }
+      }
+    }
+    return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json; charset=utf-8' } });
   }
   if (url0.pathname === '/shot') {
     const target = url0.searchParams.get('url');

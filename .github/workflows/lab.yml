@@ -11,6 +11,14 @@ on:
         description: 'Id (cách nhau bằng dấu phẩy, tối đa 4) cho bài giả lập TRMNL lấy dữ liệu'
         required: false
         default: 'tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official'
+      mode:
+        description: 'std = bài thử thường | ytprobe = xem trình duyệt/trang live YouTube'
+        required: false
+        default: 'std'
+      yt:
+        description: 'Kênh YouTube cần thử (tên sau dấu @, cách nhau bằng dấu cách)'
+        required: false
+        default: 'tructiepgame-official LofiGirl aljazeeraenglish'
 
 jobs:
   lab:
@@ -18,6 +26,8 @@ jobs:
     env:
       IDS: ${{ inputs.ids }}
       SIM: ${{ inputs.sim }}
+      MODE: ${{ inputs.mode }}
+      YT: ${{ inputs.yt }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
     steps:
@@ -43,6 +53,15 @@ jobs:
           call() { for n in 1 2 3 4 5 6 7 8; do R=$(curl -s --max-time 150 "$1"); [ "$R" != "locked" ] && break; sleep 4; done; printf '%s' "$R"; }
           for i in $(seq 1 30); do [ "$(curl -s --max-time 10 $B/v)" = "$GITHUB_SHA" ] && break; sleep 3; done
           sleep 10; echo "lab version: $(call "$B/v")"; echo "khong khoa: $(curl -s -o /dev/null -w '%{http_code}' "$B/limits")"
+          if [ "$MODE" = "ytprobe" ]; then
+            for H in $YT; do
+              VID=$(call "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null)
+              echo "=== $H live=$VID"; [ -z "$VID" ] && continue
+              echo "LAB   $(call "$B/ytprobe?$K&lab=1&v=$VID")"
+              echo "STD   $(call "$B/ytprobe?$K&v=$VID")"
+            done
+            echo ok > yt.png; exit 0
+          fi
           # Chạy nguyên vòng kiểm tra của bot (ghi vào vùng KV riêng) với từng tài khoản TikTok, dừng ở tài khoản đầu tiên đang live và lấy được hình
           for ID in ${IDS:-tt-cbsnews tt-embechiiu_ tt-ducnguyen37999 tt-quakhu.cuaanh tt-bacgau1989 tt-nbcnews tt-abcnews tt-skynews tt-aljazeeraenglish tt-foxnews tt-dailymail tt-bbcnews}; do
             call "$B/runcheck?$K&id=$ID" > rc.json
