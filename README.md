@@ -41,8 +41,10 @@ Markup: dán nội dung file [`trmnl/full.liquid`](trmnl/full.liquid).
 `/status` `/shot` `/shot tên` `/add link` (TikTok/YouTube/Facebook) `/add yt tên` `/add fb tên` `/add tt tên` `/remove tên` `/list` `/settings` `/trmnl` `/help`
 
 - TikTok: lấy 1 khung hình từ chính luồng video mà trang live đang tải (xem "Cách lấy hình" bên dưới); dự phòng ảnh cover.
-- YouTube: chụp trình phát nếu trang phát được trong trình duyệt của bot; nếu YouTube chặn ("Sign in to confirm you're not a bot") hoặc báo không phát được thì dùng thumbnail live và nghỉ thử 30 phút.
-  Đã thử (12/2026) đọc thẳng luồng YouTube từ dữ liệu trang xem: trang không kèm link HLS/DASH, link từng định dạng thì YouTube trả 403, nên không dùng. Bot không tìm cách vượt lớp kiểm tra bot của YouTube.
+- YouTube: trình duyệt của Cloudflare từ Chrome 159 (14/12/2026) thiếu bộ giải mã nên không phát được live YouTube. Bot dùng **ảnh xem trước của buổi live** (`src/yt-preview.js`): các ảnh nhỏ trang live gửi cho người xem để hiện khi rê chuột trên thanh thời gian. Là cảnh thật, trễ 20–60 giây, mỗi khung 159×90 điểm ảnh; bot lấy khung rõ nhất trong vài giây cuối, nâng sáng cảnh tối rồi phóng to.
+  Mỗi buổi live bot chỉ mở trang YouTube tới khi có mẫu link ảnh xem trước, sau đó chỉ tải 1–2 ảnh nhỏ cho mỗi lượt. Nếu trình duyệt phát lại được video thì bot tự chuyển sang khung hình nét.
+  YouTube hỏi "Sign in to confirm you're not a bot" → bot dừng, dùng thumbnail, 30 phút sau mới thử lại. Bot không tìm cách vượt lớp kiểm tra này, không giả làm ứng dụng khác, không chặn quảng cáo.
+  Đã thử (12/2026) và không dùng: đọc thẳng luồng video (YouTube trả 403); Chrome bản đầy đủ trong Cloudflare Containers (phát được, nhưng mở mới lần nào cũng bị hỏi robot — mã thử nghiệm ở commit 27c8213).
 - Facebook (thử nghiệm): cần `FACEBOOK_COOKIE`.
 
 ## Cách lấy hình

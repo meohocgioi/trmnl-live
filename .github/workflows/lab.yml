@@ -12,7 +12,7 @@ on:
         required: false
         default: 'tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official'
       mode:
-        description: 'std = bài thử thường | ytprobe = xem trình duyệt/trang live YouTube | box = hộp Chrome (Containers)'
+        description: 'std = bài thử thường | ytprobe = xem trình duyệt/trang live YouTube | yt = vòng kiểm tra của bot với kênh YouTube'
         required: false
         default: 'std'
       yt:
@@ -38,17 +38,8 @@ jobs:
       - run: npm install --no-audit --no-fund
       - name: Chuẩn bị trang giải mã /ff/
         run: node scripts/prep-ff.mjs
-      - name: Hộp Chrome — bản thử nghiệm
-        id: box
-        continue-on-error: true
-        run: node scripts/deploy-box.mjs
-        env:
-          BOX_NAME: trmnl-live-box-lab
-          # chỉ dựng lại hộp khi thử YouTube; các bài khác chỉ xem đã có hộp chưa
-          BOX_CHECK: ${{ inputs.mode != 'box' && '1' || '' }}
       - name: Deploy lab worker
         run: |
-          [ "${{ steps.box.outputs.box }}" = "ready" ] && printf '\n[[services]]\nbinding = "BOX"\nservice = "trmnl-live-box-lab"\n' >> lab/wrangler.toml
           npx wrangler deploy --config lab/wrangler.toml --var LABV:$GITHUB_SHA
           # khoá ngẫu nhiên cho lượt thử này (không in ra log)
           K=$(openssl rand -hex 16); echo "::add-mask::$K"; echo "LABKEY=$K" >> "$GITHUB_ENV"
@@ -71,17 +62,10 @@ jobs:
             done
             echo ok > yt.png; exit 0
           fi
-          if [ "$MODE" = "box" ]; then
-            # 1) gọi thẳng hộp Chrome (đo thời gian, lưu hình vào KV để xem lại)
-            for N in 1 2 3; do for H in $YT; do
-              VID=$(call "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null)
-              [ -z "$VID" ] && { echo "BOX $N $H: không live"; continue; }
-              echo "BOX $N $H $(call "$B/boxshot?$K&v=$VID&key=lab:box:$H:$N")"
-            done; sleep 20; done
-            # 2) nguyên vòng kiểm tra của bot + giả lập TRMNL lấy dữ liệu
+          if [ "$MODE" = "yt" ]; then
+            # YouTube: nguyên vòng kiểm tra của bot (vùng KV riêng), rồi giả lập TRMNL lấy dữ liệu
             for H in $YT; do echo "RUNCHECK $H $(call "$B/runcheck?$K&id=yt-$H" | tr -d '\n' | head -c 1500)"; done
-            H1=$(echo $YT | cut -d' ' -f1)
-            echo "SIM $(call "$B/trmnlsim?$K&n=2&gap=2000&ids=$(q "tt-ducnguyen37999,yt-$H1")" | tr -d '\n' | head -c 3500)"
+            for H in $YT; do echo "SIM $H $(call "$B/trmnlsim?$K&n=2&gap=20000&ids=yt-$H" | tr -d '\n' | head -c 3000)"; done
             echo ok > yt.png; exit 0
           fi
           # Chạy nguyên vòng kiểm tra của bot (ghi vào vùng KV riêng) với từng tài khoản TikTok, dừng ở tài khoản đầu tiên đang live và lấy được hình

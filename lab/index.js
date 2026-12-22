@@ -4,7 +4,6 @@ import { checkLive as ytCheck } from '../src/youtube.js';
 import { screenshotTargets } from '../src/shot.js';
 import { waitState, captureVideo } from '../src/shot-core.js';
 import { runCheck } from '../src/check.js';
-import { boxShots } from '../src/box.js';
 import main from '../src/index.js';
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
 
@@ -145,7 +144,6 @@ async function run(req, env) {
     const kv = env.KV;
     const senv = {
       BROWSER: env.BROWSER,
-      BOX: env.BOX,
       KV: {
         get: (k, ...a) => kv.get(pre + k, ...a),
         put: (k, v, o = {}) => kv.put(pre + k, v, { ...o, expirationTtl: 86400 }),
@@ -170,7 +168,6 @@ async function run(req, env) {
     const kv = env.KV;
     const senv = {
       BROWSER: env.BROWSER,
-      BOX: env.BOX,
       KV: {
         get: (k, ...a) => kv.get(pre + k, ...a),
         put: (k, v, o = {}) => kv.put(pre + k, v, { ...o, expirationTtl: 86400 }),
@@ -329,15 +326,6 @@ async function run(req, env) {
       }
     }
     return new Response(JSON.stringify(out), { headers: { 'content-type': 'application/json; charset=utf-8' } });
-  }
-  // Gọi thẳng hộp Chrome (đúng đoạn mã src/box.js của bot) rồi lưu hình vào KV để xem lại
-  if (url0.pathname === '/boxshot') {
-    if (!env.BOX) return Response.json({ error: 'chưa nối hộp Chrome' });
-    const r = await boxShots(env, [{ id: 'x', url: `https://www.youtube.com/watch?v=${url0.searchParams.get('v')}` }]);
-    const x = r.results.x || {};
-    const key = url0.searchParams.get('key') || 'lab:box';
-    if (x.img) await env.KV.put(key, x.img, { expirationTtl: 86400 });
-    return Response.json({ ok: !!x.img, via: x.via, w: x.w, h: x.h, src: x.src, bytes: x.img ? x.img.length : 0, error: x.error, bot: x.bot, boxMs: x.ms, launch: x.launch, ms: r.ms, sb: x.sb ? 'có' : 'không', key });
   }
   if (url0.pathname === '/shot') {
     const target = url0.searchParams.get('url');

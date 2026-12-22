@@ -108,8 +108,7 @@ function budgetLine(cfg, st) {
   const sched = t && t.next
     ? `\n📟 TRMNL lấy dữ liệu ~${Math.round(t.interval / 60000)} phút/lần, lần tới ~<b>${fmtTime(t.next)}</b> → lúc đó bot chụp hình mới rồi mới trả dữ liệu`
     : b.everyMin ? ` · chụp tự động ~${b.everyMin} phút/lần` : '';
-  const box = b.boxN ? ` · ▶️ hộp Chrome YouTube: <b>${b.boxN} lần</b>` : '';
-  return `🖥 Trình duyệt hôm nay: <b>${used}s</b> / ${cfg.browserDailySec}s` + box + sched;
+  return `🖥 Trình duyệt hôm nay: <b>${used}s</b> / ${cfg.browserDailySec}s` + sched;
 }
 
 function budgetSec(st) {
@@ -138,7 +137,7 @@ function userBlock(id, s, now) {
   return L.join('\n');
 }
 
-const KIND = { screen: 'chụp màn hình', preview: 'ảnh xem trước của YouTube (mờ)', thumb: 'thumbnail live', cover: 'ảnh cover' };
+const KIND = { screen: 'chụp màn hình', preview: 'cảnh đang live, lấy từ ảnh xem trước của YouTube (hơi mờ)', thumb: 'thumbnail live', cover: 'ảnh cover' };
 const VIA = { stream: 'hình từ luồng live', video: 'hình từ trình phát YouTube' };
 
 function statusText(cfg, st, names) {
@@ -274,7 +273,7 @@ async function doPreview(env, chatId, all, origin) {
     let cfg = await getConfig(env);
     let st = await getState(env);
     if (Date.now() - (st.lastRun || 0) > 45000) {
-      const r = await runCheck(env, { force: true, jit: true, yt: true, origin }).catch((e) => { console.error('preview check', e); return null; });
+      const r = await runCheck(env, { force: true, jit: true, origin }).catch((e) => { console.error('preview check', e); return null; });
       if (r) ({ cfg, st } = r);
     }
     // Vẽ bằng đúng giao diện + dữ liệu mà TRMNL nhận, ngay trên Cloudflare (không cần khoá TRMNL)

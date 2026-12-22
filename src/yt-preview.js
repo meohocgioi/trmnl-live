@@ -1,6 +1,6 @@
 // Ảnh xem trước của buổi live YouTube ("storyboard"): các ảnh nhỏ mà trang live gửi cho người xem để hiện khi rê chuột
-// trên thanh thời gian. Đây là hình thật của buổi live, trễ chừng 20–60 giây, nhưng mỗi khung chỉ 159×90 điểm ảnh.
-// → Bot dùng làm dự phòng khi chưa có hình nét từ hộp Chrome (box/).
+// trên thanh thời gian. Đây là hình thật của buổi live, trễ chừng 20–60 giây; mỗi khung 159×90 điểm ảnh nên hơi mờ khi phóng to.
+// Bot dùng cách này vì trình duyệt của Cloudflare (từ Chrome 159, 14/12/2026) thiếu bộ giải mã nên không phát được live YouTube.
 //
 // Trang gửi mẫu link: https://i.ytimg.com/sb/<video>/storyboard_live_…/M$M.jpg?rs=…#rộng#cao#cột#hàng
 // Tấm số M chứa cột×hàng khung, mỗi khung ứng với 1 đoạn (seg giây) của buổi live.
@@ -59,6 +59,28 @@ function tile(img, sp, k) {
   return hi - lo < 14 ? null : { d: out, w, h };
 }
 
+// Độ rõ của khung: chênh lệch sáng trung bình giữa các điểm cạnh nhau
+function detail(t) {
+  let s = 0;
+  for (let y = 1; y < t.h; y++) for (let x = 1; x < t.w; x++) {
+    const o = (y * t.w + x) * 3, v = t.d[o + 1];
+    s += Math.abs(v - t.d[o - 2]) + Math.abs(v - t.d[o - t.w * 3 + 1]);
+  }
+  return s / (t.w * t.h);
+}
+
+// Cảnh tối (game kinh dị, phòng tối…) lên màn hình e-ink sẽ đen thui → kéo giãn độ sáng, tối đa 2 lần. Cảnh đủ sáng thì để nguyên.
+function brighten(t) {
+  const hist = new Uint32Array(256), n = t.w * t.h;
+  for (let i = 0; i < n; i++) hist[Math.min(255, Math.max(0, Math.round(0.299 * t.d[i * 3] + 0.587 * t.d[i * 3 + 1] + 0.114 * t.d[i * 3 + 2])))]++;
+  const at = (p) => { let c = 0; for (let v = 0; v < 256; v++) { c += hist[v]; if (c >= n * p) return v; } return 255; };
+  const lo = at(0.01), hi = at(0.985);
+  const gain = Math.min(2, 235 / Math.max(1, hi - lo * 0.8));
+  if (gain <= 1.05) return t;
+  for (let i = 0; i < t.d.length; i++) t.d[i] = (t.d[i] - lo * 0.8) * gain;
+  return t;
+}
+
 // Phóng to bằng bộ lọc Lanczos (mịn, không bị ô vuông) — tách 2 chiều cho nhanh
 function resize(src, W, H) {
   const lz = (x) => { x = Math.abs(x); if (x < 1e-6) return 1; if (x >= 3) return 0; const p = Math.PI * x; return (3 * Math.sin(p) * Math.sin(p / 3)) / (p * p); };
@@ -90,11 +112,18 @@ export async function latestPreview(sb, now = Date.now(), fetcher = fetch) {
   const s = await newestSheet(sb, sp, now, fetcher);
   if (!s) return null;
   const im = jpeg.decode(new Uint8Array(s.bytes), { useTArray: true, maxMemoryUsageInMB: 64 });
-  let t = null, k = sp.per;
-  while (!t && k > 0) t = tile(im, sp, --k); // khung cuối = mới nhất; khung trống thì lùi lại
+  // Khung cuối là mới nhất. Trong 4 khung cuối (vài giây) lấy khung rõ nhất: tránh khung đang chuyển cảnh, nhoè hoặc đen
+  let t = null, k = -1, best = -1;
+  for (let i = sp.per - 1, seen = 0; i >= 0 && seen < 4; i--) {
+    const x = tile(im, sp, i);
+    if (!x) continue;
+    seen++;
+    const d = detail(x);
+    if (d > best * 1.15) { best = d; t = x; k = i; }
+  }
   if (!t) return null;
   const W = 800, H = Math.round((W * t.h) / t.w);
-  const b = resize(t, W, H);
+  const b = resize(brighten(t), W, H);
   const data = new Uint8Array(W * H * 4);
   for (let i = 0; i < W * H; i++) {
     for (let c = 0; c < 3; c++) { const v = b.d[i * 3 + c]; data[i * 4 + c] = v < 0 ? 0 : v > 255 ? 255 : v; }

@@ -4,7 +4,6 @@ import { checkLive as ytCheck } from './youtube.js';
 import { checkLive as fbCheck } from './facebook.js';
 import { idInfo } from './platforms.js';
 import { screenshotTargets, browserUsedSec } from './shot.js';
-import { boxShots } from './box.js';
 import { latestPreview } from './yt-preview.js';
 import { getConfig, getState, saveState, putImage, flagsOf, getPolls, pollSchedule, trmnlAwake, MAX_USERS, getFresh, saveFresh, usedBrowserSec } from './store.js';
 import { notifyEvents } from './telegram.js';
@@ -35,8 +34,6 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Thời gian từng bước của 1 lượt mở trình duyệt (ghi vào log để biết lượt chậm là chậm ở đâu)
 const timing = (r) => JSON.stringify({ launch: r.launchMs, ...Object.fromEntries(Object.entries(r.results || {}).filter(([, x]) => x && x.t).map(([k, x]) => [k, x.t])) });
 
-const BOX_DAILY = 150; // trần số lần mở hộp Chrome mỗi ngày (bình thường ~1 lần cho mỗi lượt TRMNL khi kênh đang live)
-
 // Ảnh đang giữ có phải hình THẬT, NÉT của đúng buổi live này không
 const isSharp = (u) => u.shotKind === 'screen' && !!u.shotAt && (!u.liveSince || u.shotAt >= u.liveSince) && (!u.vid || !u.shotVid || u.shotVid === u.vid);
 
@@ -62,11 +59,10 @@ async function checkAll(ids, env, st) {
  * opts.force     : bỏ qua interval
  * opts.only      : chỉ kiểm tra 1 id
  * opts.forceShot : chụp dù đã vượt quota tự đặt
- * opts.yt        : lấy hình nét YouTube ngay lượt này (TRMNL sắp lấy dữ liệu / đang xem /preview)
  * opts.origin    : địa chỉ công khai của Worker (mặc định đọc từ KV 'origin')
  */
 export async function runCheck(env, opts = {}) {
-  const { force = false, only = null, forceShot = false, jit = false, yt = false } = opts;
+  const { force = false, only = null, forceShot = false, jit = false } = opts;
   const cfg = await getConfig(env);
   const st = await getState(env);
   const now = Date.now();
@@ -107,6 +103,7 @@ export async function runCheck(env, opts = {}) {
       if (idInfo(id).plat === 'yt') {
         u.vid = info.live ? info.videoId || null : null;
         if (u.sb && u.sb.vid !== u.vid) delete u.sb; // buổi live khác → mẫu link ảnh xem trước cũ không dùng được
+        if (u.noPv && u.noPv !== u.vid) delete u.noPv;
       }
     }
     st.users[id] = u;
@@ -139,7 +136,7 @@ export async function runCheck(env, opts = {}) {
     const avg = st.budget.avgSec || 18;
     const fresh = live.some(({ id }) => {
       const u = st.users[id] || {};
-      return !(env.BOX && idInfo(id).plat === 'yt') && (!u.shotTriedAt || (u.liveSince && u.shotTriedAt < u.liveSince));
+      return !u.shotTriedAt || (u.liveSince && u.shotTriedAt < u.liveSince);
     });
     if (forceShot) canBrowser = cfg.plan === 'paid' ? usedSec < cfg.browserDailySec + 600 : usedSec < 597;
     else if (cfg.plan === 'paid') {
@@ -163,63 +160,41 @@ export async function runCheck(env, opts = {}) {
       }
     }
   }
-  // YouTube có hộp Chrome (env.BOX): mỗi lần lấy hình là 1 lượt mở trang live, nên chỉ mở khi cần:
-  //  - bấm Chụp ngay, /preview, hoặc TRMNL sắp lấy dữ liệu (opts.yt — 1 lần cho mỗi lượt TRMNL)
-  //  - vừa lên live / buổi live này chưa có hình nét nào
-  //  - chưa biết lịch TRMNL → 30 phút/lần. TRMNL đang ngủ thì thôi.
-  // Vừa bị YouTube hỏi robot → nghỉ 30 phút (nút Chụp ngay thì thử luôn).
-  const wantBox = (u) => {
-    if (cfg.shotMode !== 'screen') return false;
-    if (forceShot) return true;
-    if ((st.budget.boxN || 0) >= BOX_DAILY || (u.hold && u.hold.until > now)) return false;
-    if (yt) return true;
-    if (!trmnlAwake(sch, now)) return false;
-    return !isSharp(u) || (!sch && now - u.shotAt > 25 * 60000);
-  };
   const targets = [];
-  const boxTargets = [];
   for (const { id, info } of live) {
     const { plat, liveUrl } = idInfo(id);
     const watch = `https://www.youtube.com/watch?v=${info.videoId}`;
     if (plat === 'tt' && canBrowser) {
       // stream: lấy khung hình từ chính luồng video trang đang tải (không cần trình duyệt phát được video)
       targets.push({ id, url: liveUrl, cookie: env.TIKTOK_COOKIE, domain: '.tiktok.com', stream: true });
-    } else if (plat === 'yt' && env.BOX && info.videoId) {
-      if (wantBox(st.users[id])) boxTargets.push({ id, url: watch });
     } else if (plat === 'yt' && canBrowser && info.videoId) {
-      // Không có hộp Chrome: trình duyệt của Cloudflare không phát được live YouTube, nhưng trang vẫn cho mẫu link ảnh xem trước.
-      // Trang vừa từ chối / không phát được → nghỉ 30 phút rồi mới thử lại (nút Chụp ngay thì thử luôn)
-      const hold = st.users[id].hold;
-      if (!forceShot && hold && hold.until > now) continue;
+      // Mở trang live YouTube để lấy 1 trong 2 thứ:
+      //  - trình duyệt phát được video → khung hình nét đang phát (mỗi lượt mở lại);
+      //  - không phát được (trình duyệt của Cloudflare thiếu bộ giải mã từ 14/12/2026) → mẫu link ảnh xem trước của buổi live.
+      //    Có mẫu link rồi thì cả buổi live đó không cần mở trang nữa.
+      // YouTube hỏi robot → dừng, nghỉ 30 phút rồi mới thử lại (nút Chụp ngay thì thử luôn).
+      const u = st.users[id];
+      if ((u.sb || u.noPv) && !u.ytPlays && !(forceShot && u.noPv)) continue;
+      if (!forceShot && u.hold && u.hold.until > now) continue;
       targets.push({ id, url: watch, cookie: 'SOCS=CAI; CONSENT=YES+1', domain: '.youtube.com', yt: true, video: true, ownUA: true });
     } else if (plat === 'fb' && canBrowser && info.videoUrl) {
       targets.push({ id, url: info.videoUrl, cookie: env.FACEBOOK_COOKIE, domain: '.facebook.com' });
     }
   }
-  const shots = {};
-  for (const t of [...targets, ...boxTargets]) if (st.users[t.id]) st.users[t.id].shotTriedAt = now;
-  // Ghi log (Workers Logs giữ 7 ngày) để sau này biết lượt nào lấy được hình, lượt nào lỗi gì
-  const brief = (rs) => JSON.stringify(Object.fromEntries(Object.entries(rs).map(([k, x]) => [k, x.img ? `${x.via} ${x.img.length}B` : x.error])));
-  await Promise.all([
-    targets.length && (async () => {
-      const origin = opts.origin || (await env.KV.get('origin'));
-      const r = await screenshotTargets(env, targets, { origin });
-      st.budget.ms += r.ms;
-      Object.assign(shots, r.results);
-      console.log('shots', brief(r.results), `${r.ms}ms`, timing(r));
-      if (Object.values(r.results).some((x) => x.img)) {
-        st.budget.lastShotAt = now;
-        st.budget.avgSec = Math.round(((st.budget.avgSec || 18) * 0.7 + (r.ms / 1000) * 0.3) * 10) / 10;
-      }
-    })(),
-    boxTargets.length && (async () => {
-      const r = await boxShots(env, boxTargets);
-      st.budget.boxN = (st.budget.boxN || 0) + boxTargets.length;
-      st.budget.boxMs = (st.budget.boxMs || 0) + r.ms;
-      Object.assign(shots, r.results);
-      console.log('shots@box', brief(r.results), `${r.ms}ms`);
-    })(),
-  ]);
+  let shots = {};
+  for (const t of targets) if (st.users[t.id]) st.users[t.id].shotTriedAt = now;
+  if (targets.length) {
+    const origin = opts.origin || (await env.KV.get('origin'));
+    const r = await screenshotTargets(env, targets, { origin });
+    st.budget.ms += r.ms;
+    shots = r.results;
+    // Ghi log (Workers Logs giữ 7 ngày) để sau này biết lượt nào lấy được hình, lượt nào lỗi gì
+    console.log('shots', JSON.stringify(Object.fromEntries(Object.entries(shots).map(([k, x]) => [k, x.img ? `${x.via} ${x.img.length}B` : x.error + (x.sb ? ' (có mẫu link ảnh xem trước)' : '')]))), `${r.ms}ms`, timing(r));
+    if (Object.values(shots).some((x) => x.img)) {
+      st.budget.lastShotAt = now;
+      st.budget.avgSec = Math.round(((st.budget.avgSec || 18) * 0.7 + (r.ms / 1000) * 0.3) * 10) / 10;
+    }
+  }
 
   for (const { id, info } of live) {
     const u = st.users[id];
@@ -234,16 +209,14 @@ export async function runCheck(env, opts = {}) {
       u.shotKind = 'screen';
       u.shotVia = r.via || null;
       u.shotError = null;
-      if (plat === 'yt') { u.shotVid = info.videoId; if (r.sb) u.sb = { off: u.sb && u.sb.off, ...r.sb }; }
+      if (plat === 'yt') { u.shotVid = info.videoId; u.ytPlays = true; if (r.sb) u.sb = r.sb; }
       delete u.hold;
-      delete u.shotFail;
       continue;
     }
     if (r) {
-      if (r.sb) u.sb = { off: u.sb && u.sb.off, ...r.sb };
-      // Bị từ chối → nghỉ 30 phút. Lỗi khác (quảng cáo, hộp chưa sẵn sàng…) → lượt sau thử lại, hỏng 3 lần liền mới nghỉ
-      u.shotFail = (u.shotFail || 0) + 1;
-      if (r.blocked || (plat === 'yt' && u.shotFail >= 3)) { u.hold = { until: now + 30 * 60000, msg: r.error }; delete u.shotFail; }
+      if (plat === 'yt') { if (!r.bot) u.ytPlays = false; if (r.sb) { u.sb = r.sb; delete u.noPv; } }
+      // Bị hỏi robot → nghỉ 30 phút. "Không phát được" mà đã có mẫu link ảnh xem trước thì không cần nghỉ (không mở trang nữa)
+      if (r.bot || (r.blocked && !u.sb)) u.hold = { until: now + 30 * 60000, msg: r.error };
       else delete u.hold;
     }
     const held = !r && u.hold && u.hold.until > now ? u.hold.msg : null; // đang nghỉ thử → vẫn báo lý do
@@ -254,16 +227,20 @@ export async function runCheck(env, opts = {}) {
       u.shotError = r?.error || held ? `${r?.error || held} — giữ ảnh chụp lúc ${fmtTime(u.shotAt)}` : null;
       continue;
     }
-    // YouTube: chưa có hình nét → ảnh xem trước của chính buổi live (mờ nhưng là cảnh đang chiếu)
+    // YouTube: không phát được video → ảnh xem trước của chính buổi live (nhỏ, hơi mờ, nhưng là cảnh đang chiếu)
     if (plat === 'yt' && cfg.shotMode === 'screen' && u.sb) {
       const p = await savePreview(env, id, u.sb).catch((e) => { console.log('preview', id, e.message); return null; });
       if (p) {
-        const why = r?.error || held;
-        Object.assign(u, p, { shotError: why ? `${why} — đang dùng ảnh xem trước của YouTube (mờ)` : null });
-        u.sb.off = p.sbOff;
-        delete u.sbOff;
+        const { sbOff, ...pic } = p;
+        Object.assign(u, pic, { shotError: null });
+        u.sb.off = sbOff;
+        u.sb.fail = 0;
         continue;
       }
+      // Hỏng 3 lượt liền: mẫu link từng dùng được → bỏ, lượt sau mở trang lấy mẫu mới;
+      // chưa từng dùng được (kênh phát 24/7 nhiều tháng…) → buổi live này không có ảnh xem trước, thôi không thử nữa
+      u.sb.fail = (u.sb.fail || 0) + 1;
+      if (u.sb.fail >= 3) { if (u.sb.off == null) u.noPv = u.vid; delete u.sb; }
     }
     // YouTube: thumbnail live (TikTok/Facebook: dự phòng khi không chụp được)
     let ok = false;
@@ -282,7 +259,7 @@ export async function runCheck(env, opts = {}) {
       u.shotKind = plat === 'yt' ? 'thumb' : 'cover';
     }
     if (plat === 'yt') {
-      const why = r?.error ? (r.blocked ? r.error : `chụp trình phát lỗi (${r.error})`) : held;
+      const why = u.noPv || (u.sb && u.sb.fail) ? 'chưa lấy được ảnh xem trước của buổi live này' : r?.error ? (r.blocked ? r.error : `mở trang live lỗi (${r.error})`) : held;
       u.shotError = why ? `${why} — đang dùng thumbnail` : ok ? null : 'không lấy được thumbnail live';
     }
     else if (cfg.shotMode === 'cover') u.shotError = null;
@@ -303,7 +280,7 @@ let inflightDone = null;
 /**
  * Làm mới hình ngay lúc TRMNL lấy dữ liệu (/trmnl), để hình TRMNL vẽ là hình của đúng lúc đó. Chỉ làm phần nhanh:
  *  - TikTok: lấy hình từ luồng, cho những người mà lượt kiểm tra gần nhất thấy đang live + bật Screen.
- *  - YouTube: hình nét đã được lấy trước đó vài phút (xem ytDue); nếu lượt đó hỏng (hình nét cũ hơn 10 phút) thì lấy ảnh xem trước.
+ *  - YouTube: ảnh xem trước mới nhất của buổi live (chỉ tải 1–2 ảnh nhỏ, không mở trình duyệt).
  * TRMNL chỉ chờ câu trả lời 10 giây, nên hàm này trả về sau tối đa opts.maxMs:
  *   { done: { id: { shotAt, shotW, shotH, shotKind, shotVia } } } = những hình đã kịp lưu;
  *   phần chưa kịp vẫn chạy tiếp ở nền (ctx.waitUntil) và được lưu cho lần sau.
@@ -357,8 +334,7 @@ export async function freshShots(env, ctx, opts = {}) {
         : { results: {}, ms: 0 },
       ...previews.map(async (id) => {
         const p = await savePreview(env, id, st.users[id].sb).catch((e) => { console.log('preview@trmnl', id, e.message); return null; });
-        const why = st.users[id].hold && st.users[id].hold.msg;
-        if (p) done[id] = { ...p, shotError: why ? `${why} — đang dùng ảnh xem trước của YouTube (mờ)` : null };
+        if (p) done[id] = { ...p, shotError: null };
       }),
     ]);
     // Ghi kết quả vào khoá riêng "fresh" (không đụng "state" của lượt kiểm tra) — getState() tự ghép lại
