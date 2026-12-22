@@ -182,6 +182,55 @@ export function waitState(page, ms = 15000) {
     .catch(() => null);
 }
 
+// YouTube: đang chiếu quảng cáo thì chờ như người xem (không chặn quảng cáo; hiện nút "Bỏ qua" thì bấm). true = đã tới phần live
+async function waitAds(page, ms = 35000) {
+  const end = Date.now() + ms;
+  for (;;) {
+    const ad = await page
+      .evaluate(() => {
+        if (!document.querySelector('.html5-video-player.ad-showing')) return false;
+        const b = [...document.querySelectorAll('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern')].find((x) => x.offsetParent);
+        if (b) b.click();
+        return true;
+      })
+      .catch(() => false);
+    if (!ad) return true;
+    if (Date.now() > end) return false;
+    await sleep(1000);
+  }
+}
+
+// (chạy trong trang) Khung hình đang phát của video chính → JPEG, đúng hình của video (không dính nút bấm / lớp phủ của trang)
+const FRAME = (max) => {
+  const v = [...document.querySelectorAll('video')]
+    .filter((x) => x.videoWidth > 0 && x.readyState >= 2)
+    .sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0];
+  if (!v) return null;
+  const k = Math.min(1, max / Math.max(v.videoWidth, v.videoHeight));
+  const c = document.createElement('canvas');
+  c.width = Math.round(v.videoWidth * k);
+  c.height = Math.round(v.videoHeight * k);
+  const g = c.getContext('2d');
+  g.drawImage(v, 0, 0, c.width, c.height);
+  const d = g.getImageData(0, 0, c.width, c.height).data;
+  let lo = 255, hi = 0;
+  for (let i = 0; i < d.length; i += 4 * 97) { const y = (d[i] + d[i + 1] + d[i + 2]) / 3; if (y < lo) lo = y; if (y > hi) hi = y; }
+  return { jpg: c.toDataURL('image/jpeg', 0.88).split(',')[1], w: c.width, h: c.height, src: `${v.videoWidth}x${v.videoHeight}`, range: Math.round(hi - lo) };
+};
+
+// Cách "video" (YouTube, khi trình duyệt phát được): lấy khung hình đang phát. Mới mở thì hình còn vỡ hạt → chờ tối đa 4s cho nét lên
+async function videoShot(page) {
+  if (!(await waitAds(page))) return { error: 'YouTube đang chiếu quảng cáo' };
+  let f = null;
+  for (let i = 0; i < 9; i++) {
+    f = await page.evaluate(FRAME, 1280).catch(() => null);
+    if (f && f.range > 12 && f.h >= 480) break;
+    await sleep(500);
+  }
+  if (!f || f.range <= 12) return null; // không đọc được / hình đen thui → để cách chụp trang thử
+  return { img: Buffer.from(f.jpg, 'base64'), type: 'image/jpeg', w: f.w, h: f.h, via: 'video', src: f.src };
+}
+
 // Cách "page": video đang phát trong trang → chụp đúng khung video (ẩn popup/lớp phủ, cắt viền trơn)
 export async function captureVideo(page) {
   await page.keyboard.press('Escape').catch(() => {}); // đóng popup đăng nhập nếu có
@@ -307,6 +356,7 @@ export async function captureVideo(page) {
 /**
  * Lấy hình nhiều phòng live trong 1 lần mở trình duyệt.
  * targets: [{ id, url, cookie, domain, stream, quick, streamOnly }]   stream=true → TikTok: lấy hình từ luồng .flv của phòng
+ *   video=true → YouTube: lấy thẳng khung hình từ thẻ <video> đang phát; ownUA=true → không đổi tên trình duyệt
  * opts.origin: địa chỉ công khai của Worker (nơi có trang giải mã /ff/)
  * Trả: { id: { img, type, via } | { error, blocked? } }   blocked=true: trang từ chối/không phát được → nên giãn lượt thử
  */
@@ -334,7 +384,7 @@ export async function shootAll(browser, targets, opts = {}) {
     const page = await browser.newPage();
     const tOpen = Date.now() - tNew;
     try {
-      await page.setUserAgent(UA);
+      if (!t.ownUA) await page.setUserAgent(UA); // ownUA: để nguyên tên thật của trình duyệt
       await page.setViewport({ width: 1280, height: 900 });
       const cookies = parseCookies(t.cookie, t.domain);
       if (cookies.length) await page.setCookie(...cookies);
@@ -368,6 +418,8 @@ export async function shootAll(browser, targets, opts = {}) {
       }
       const state = await waitState(page);
       if (state === 'ok') {
+        const v = t.video ? await videoShot(page).catch(() => null) : null;
+        if (v) { results[t.id] = v; return; }
         const pr = await captureVideo(page);
         results[t.id] = pr.img || !streamErr ? pr : { ...pr, error: streamErr };
       } else if (state === 'bot') {

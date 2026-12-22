@@ -1,0 +1,28 @@
+# Hộp Chrome cho YouTube (Cloudflare Containers) — Worker riêng, bot chính gọi qua service binding
+name = "trmnl-live-box"
+main = "index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[[containers]]
+class_name = "ChromeBox"
+image = "./Dockerfile"
+image_build_context = ".."
+max_instances = 1
+
+# 2 vCPU / 6 GiB: đủ để Chrome giải mã video bằng phần mềm; chỉ tính tiền lúc hộp đang mở
+[containers.instance_type]
+vcpu = 2
+memory_mib = 6144
+disk_mb = 8000
+
+[[durable_objects.bindings]]
+name = "CHROME"
+class_name = "ChromeBox"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChromeBox"]
+
+[observability]
+enabled = true

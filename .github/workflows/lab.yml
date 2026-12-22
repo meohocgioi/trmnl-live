@@ -12,7 +12,7 @@ on:
         required: false
         default: 'tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official'
       mode:
-        description: 'std = bài thử thường | ytprobe = xem trình duyệt/trang live YouTube'
+        description: 'std = bài thử thường | ytprobe = xem trình duyệt/trang live YouTube | box = hộp Chrome (Containers)'
         required: false
         default: 'std'
       yt:
@@ -44,7 +44,30 @@ jobs:
           # khoá ngẫu nhiên cho lượt thử này (không in ra log)
           K=$(openssl rand -hex 16); echo "::add-mask::$K"; echo "LABKEY=$K" >> "$GITHUB_ENV"
           printf '%s' "$K" | npx wrangler secret put LABKEY --config lab/wrangler.toml
+      - name: Hộp Chrome (YouTube) — bản thử nghiệm
+        if: inputs.mode == 'box'
+        run: |
+          B=https://trmnl-live-box-lab.meohocgioi.workers.dev
+          q() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
+          npx wrangler deploy --config box/wrangler.toml --name trmnl-live-box-lab --var LABV:$GITHUB_SHA --workers-dev 2>&1 | grep -vE "^#|sha256:|Layer already" | tail -60
+          printf '%s' "$LABKEY" | npx wrangler secret put LABKEY --config box/wrangler.toml --name trmnl-live-box-lab | tail -1
+          get() { curl -s -D h.txt -o out.bin --max-time 170 "$B$1"; }
+          # lần đầu Cloudflare cần vài phút để chép hộp đi các nơi → gọi lại tới khi hộp trả lời
+          for i in $(seq 1 40); do get "/info?k=$LABKEY"; if grep -q '"chrome"' out.bin; then break; fi; echo "chờ hộp ($i): $(head -c 160 out.bin)"; sleep 10; done
+          echo "INFO  $(head -c 400 out.bin)  boot=$(grep -i '^x-boot' h.txt | tr -d '\r')"
+          LB=https://trmnl-live-lab.meohocgioi.workers.dev
+          for R in 1 2; do for H in $YT; do
+            VID=$(curl -s --max-time 60 "$LB/yt?k=$LABKEY&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null)
+            [ -z "$VID" ] && { echo "BOX $R $H: không live"; continue; }
+            get "/shot?k=$LABKEY&url=$(q "https://www.youtube.com/watch?v=$VID")"
+            if head -c 3 out.bin | xxd -p | grep -q '^ffd8ff\|^89504e'; then
+              echo "BOX $R $H $VID: CÓ HÌNH $(wc -c < out.bin) byte $(grep -i '^x-shot' h.txt | tr -d '\r') $(grep -i '^x-boot' h.txt | tr -d '\r')"
+              cp out.bin "yt-$R-$H.jpg"
+            else echo "BOX $R $H $VID: $(head -c 300 out.bin) $(grep -i '^x-boot' h.txt | tr -d '\r')"; fi
+          done; done
+          ls yt-*.jpg 2>/dev/null || true; echo ok > yt.png
       - name: Test
+        if: inputs.mode != 'box'
         run: |
           B=https://trmnl-live-lab.meohocgioi.workers.dev
           K="k=$LABKEY"
@@ -79,4 +102,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: shot
-          path: yt.png
+          path: |
+            yt.png
+            yt-*.jpg
