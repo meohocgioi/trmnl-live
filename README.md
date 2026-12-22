@@ -28,7 +28,6 @@ Repo → *Settings → Secrets and variables → Actions → New repository secr
 | `TELEGRAM_OWNER_ID` | Telegram user ID của bạn | không (nếu bỏ trống, người đầu tiên bấm /start là chủ) |
 | `TIKTOK_COOKIE` | cookie TikTok (nếu phòng live yêu cầu đăng nhập) | không |
 | `GH_TOKEN` | GitHub fine-grained token, quyền **Actions: Read and write** cho repo này (để /update chạy được) | cho /update |
-| `TRMNL_MCP_KEY` | MCP API key của plugin trên TRMNL (cho /preview) | cho /preview |
 | `FACEBOOK_COOKIE` | cookie Facebook (bắt buộc nếu theo dõi Facebook; nên dùng tài khoản phụ) | cho Facebook |
 
 Sau đó vào tab **Actions → Deploy Worker → Run workflow**.
@@ -64,7 +63,7 @@ TRMNL lấy dữ liệu của plugin ngay trước khi tới lượt plugin hi�
 - **Lúc TRMNL gọi `/trmnl`**: nếu có người TikTok đang live (bật Screen), bot lấy 1 khung hình mới rồi mới trả lời. TRMNL chờ tối đa 10 giây, nên bot dừng chờ sau 7 giây: hình nào chưa kịp thì lần này dùng hình gần nhất, phần còn lại chạy tiếp ở nền. Kết quả ghi vào khoá KV `fresh` (riêng với `state` của các lượt kiểm tra, để hai bên không ghi đè nhau).
 - **Dự phòng**: nếu lượt trên không kịp, các lượt sau bot chụp đón trước theo lịch đoán từ các lần TRMNL đã gọi (`pollSchedule` / `jitDue` trong `src/store.js`).
 - **Lượt kiểm tra thường** (theo "Kiểm tra mỗi N phút"): chụp mỗi lượt khi TRMNL đang thức, 30 phút/lần khi TRMNL ngủ.
-- **`/preview`**: kiểm tra + chụp hình mới trước, rồi mới nhờ TRMNL vẽ.
+- **`/preview`**: kiểm tra + chụp hình mới trước, rồi bot tự vẽ màn hình TRMNL bằng trình duyệt của Cloudflare (không cần khoá nào của TRMNL).
 
 ## Cách chia ô trên TRMNL
 Mỗi người chỉ hiện **một lần** (`src/payload.js`):

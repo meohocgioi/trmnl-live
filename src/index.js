@@ -25,8 +25,7 @@ export default {
     if (p === '/' || p === '/health') return json({ ok: true, name: 'trmnl-live' });
 
     if (p === '/trmnl') {
-      // Lượt do chính bot gọi để vẽ /preview không tính vào lịch của thiết bị TRMNL
-      ctx.waitUntil((async () => { if (!(await env.KV.get('nopoll'))) await recordPoll(env); })().catch(() => {}));
+      ctx.waitUntil(recordPoll(env).catch(() => {}));
       ctx.waitUntil(rememberOrigin(env, url.origin).catch(() => {}));
       // Có người đang chiếu hình live → chụp lại hình đang phát NGAY LÚC NÀY rồi mới trả lời.
       // TRMNL chờ tối đa 10 giây, bot tự dừng chờ sau 7 giây (hình chưa kịp thì dùng hình gần nhất, phần còn lại chạy tiếp ở nền).

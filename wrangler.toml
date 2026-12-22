@@ -26,5 +26,11 @@ directory = "./public"
 [build]
 command = "node scripts/prep-ff.mjs"
 
+# Giao diện TRMNL nhúng vào Worker dạng chữ (dùng cho /preview)
+[[rules]]
+type = "Text"
+globs = ["**/*.liquid"]
+fallthrough = true
+
 [observability]
 enabled = true

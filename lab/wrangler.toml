@@ -12,5 +12,11 @@ binding = "BROWSER"
 binding = "KV"
 id = "6e4cd40e77f743c79ee3367a81cdf999"
 
+# Giao diện TRMNL (src/preview.js nhập dạng chữ)
+[[rules]]
+type = "Text"
+globs = ["**/*.liquid"]
+fallthrough = true
+
 [assets]
 directory = "../public"

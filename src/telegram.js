@@ -3,7 +3,8 @@ import { runCheck } from './check.js';
 import { getConfig, saveConfig, getState, getImage, MAX_USERS, flagsOf } from './store.js';
 import { parseEntry, idInfo, splitId } from './platforms.js';
 import { fmtTime, fmtDur, esc } from './util.js';
-import { trmnlPreview } from './trmnl.js';
+import { buildPayload } from './payload.js';
+import { localPreview } from './preview.js';
 
 const API = (env, m) => `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${m}`;
 
@@ -262,25 +263,20 @@ const VIEW_NAME = {
 };
 
 async function doPreview(env, chatId, all, origin) {
-  if (!env.TRMNL_MCP_KEY) {
-    return sendMsg(env, chatId,
-      '⚠️ Chưa có secret <code>TRMNL_MCP_KEY</code> (MCP API key của plugin trên TRMNL).\nThêm vào GitHub Secrets rồi bấm /update.');
-  }
-  const wait = await sendMsg(env, chatId, '⏳ Đang kiểm tra, chụp hình mới rồi nhờ TRMNL vẽ màn hình… (~20–40 giây)');
+  const wait = await sendMsg(env, chatId, '⏳ Đang kiểm tra, chụp hình mới rồi vẽ màn hình TRMNL… (~10–30 giây)');
   const views = all
     ? ['markup_full', 'markup_half_horizontal', 'markup_half_vertical', 'markup_quadrant']
     : ['markup_full'];
   try {
     // Kiểm tra lại + chụp hình đang phát ngay lúc này (như lượt chụp đón TRMNL) → preview là hình hiện tại, không phải hình cũ
-    const last = await getState(env);
-    if (Date.now() - (last.lastRun || 0) > 45000) {
-      await runCheck(env, { force: true, jit: true, origin }).catch((e) => console.error('preview check', e));
+    let cfg = await getConfig(env);
+    let st = await getState(env);
+    if (Date.now() - (st.lastRun || 0) > 45000) {
+      const r = await runCheck(env, { force: true, jit: true, origin }).catch((e) => { console.error('preview check', e); return null; });
+      if (r) ({ cfg, st } = r);
     }
-    // Lượt TRMNL lấy dữ liệu sắp tới là do bot gọi → không tính vào lịch của thiết bị
-    await env.KV.put('nopoll', '1', { expirationTtl: 60 });
-    const imgs = await trmnlPreview(env, views);
-    const cfg = await getConfig(env);
-    const st = await getState(env);
+    // Vẽ bằng đúng giao diện + dữ liệu mà TRMNL nhận, ngay trên Cloudflare (không cần khoá TRMNL)
+    const imgs = await localPreview(env, buildPayload(cfg, st, origin), views);
     const lines = cfg.users.slice(0, MAX_USERS).map((id) => {
       const s = st.users[id] || {};
       const I = idInfo(id);
