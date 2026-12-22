@@ -12,7 +12,7 @@ on:
         required: false
         default: 'tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official'
       mode:
-        description: 'std = bài thử thường | ytprobe = xem trình duyệt/trang live YouTube | yt = vòng kiểm tra của bot với kênh YouTube'
+        description: 'std = bài thử thường | ytprobe = xem trình duyệt/trang live YouTube | yt = vòng kiểm tra của bot với kênh YouTube | release = thử tự cập nhật và tự quay về bản cũ'
         required: false
         default: 'std'
       yt:
@@ -44,7 +44,27 @@ jobs:
           # khoá ngẫu nhiên cho lượt thử này (không in ra log)
           K=$(openssl rand -hex 16); echo "::add-mask::$K"; echo "LABKEY=$K" >> "$GITHUB_ENV"
           printf '%s' "$K" | npx wrangler secret put LABKEY --config lab/wrangler.toml
+      # Tự cập nhật (scripts/release.mjs) với Cloudflare thật nhưng trên Worker thử nghiệm: bản tốt → giữ; bản hỏng → tự quay về bản tốt
+      - name: Thử tự cập nhật
+        if: inputs.mode == 'release'
+        env:
+          WORKER: trmnl-live-lab
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_ID: ${{ secrets.TELEGRAM_OWNER_ID }}
+        run: |
+          npm test > test.log 2>&1 || { cat test.log; exit 1; }; tail -9 test.log | head -3
+          echo "=== bản tốt"; VERSION=$GITHUB_SHA node scripts/release.mjs verify
+          GITHUB_OUTPUT=o1 node scripts/release.mjs before; export BEFORE=$(sed -n 's/^id=//p' o1)
+          echo "=== bản hỏng"; npx wrangler deploy --config lab/wrangler.toml --var LABV:hong --var BROKEN:1 | tail -2
+          export VERSION=hong
+          T=$SECONDS; if node scripts/release.mjs verify; then echo "SAI: không nhận ra bản hỏng"; exit 1; fi; echo "nhận ra sau $((SECONDS-T)) giây"
+          T=$SECONDS; GITHUB_OUTPUT=o2 node scripts/release.mjs undo; grep '^stage=rolledback' o2; echo "quay về sau $((SECONDS-T)) giây"
+          GITHUB_OUTPUT=o3 node scripts/release.mjs undo; grep '^stage=kept' o3
+          sleep 5; R=$(curl -s https://trmnl-live-lab.meohocgioi.workers.dev/v); [ "$R" = "$GITHUB_SHA" ] || { echo "SAI: đang chạy '$R'"; exit 1; }
+          echo "=== tin nhắn sẽ gửi (không gửi thật)"; VERSION_MSG='Thử nghiệm' STAGE=$(sed -n 's/^stage=//p' o2 | tail -1) node scripts/release.mjs report --dry
+          echo ok > yt.png
       - name: Test
+        if: inputs.mode != 'release'
         run: |
           B=https://trmnl-live-lab.meohocgioi.workers.dev
           K="k=$LABKEY"

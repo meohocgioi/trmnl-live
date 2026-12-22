@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "prep": "node scripts/prep-ff.mjs",
+    "test": "node --test \"test/*.test.mjs\"",
     "deploy": "wrangler deploy",
     "check": "wrangler deploy --dry-run --outdir dist"
   },

@@ -22,7 +22,19 @@ export default {
     const url = new URL(req.url);
     const p = url.pathname;
 
-    if (p === '/' || p === '/health') return json({ ok: true, name: 'trmnl-live' });
+    if (p === '/') return json({ ok: true, name: 'trmnl-live' });
+
+    // Tự kiểm tra, GitHub gọi sau mỗi lần cập nhật: đọc được cài đặt + trạng thái và dựng được dữ liệu cho TRMNL.
+    // Chỉ đọc: không chụp hình, không tính là một lượt TRMNL lấy dữ liệu.
+    if (p === '/health') {
+      const me = { name: 'trmnl-live', version: env.VERSION || null };
+      try {
+        const d = await trmnlPayload(env, url.origin);
+        return json({ ok: true, ...me, users: d.users.length });
+      } catch (e) {
+        return json({ ok: false, ...me, error: e.message }, 500);
+      }
+    }
 
     if (p === '/trmnl') {
       ctx.waitUntil(recordPoll(env).catch(() => {}));
@@ -85,6 +97,9 @@ export default {
     if (p === '/tg' && req.method === 'POST') return handleTelegram(req, env, ctx);
 
     if (p === '/setup') {
+      // ?v=… : GitHub chỉ muốn nói chuyện với bản này; bản cũ còn trả lời trong lúc bản mới đang lan ra thì không làm gì
+      const want = url.searchParams.get('v');
+      if (want && want !== env.VERSION) return json({ ok: false, version: env.VERSION || null, error: 'chưa phải bản cần' });
       await rememberOrigin(env, url.origin).catch(() => {});
       return json(await setupWebhook(env, url.origin));
     }

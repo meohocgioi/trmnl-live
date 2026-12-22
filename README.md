@@ -7,7 +7,7 @@ Plugin TRMNL hiện trạng thái live của các tài khoản **TikTok, YouTube
 - Tối đa 3 người hiện cạnh nhau trên màn hình (ưu tiên người đang live).
 - Điều khiển bằng bot Telegram, báo tin khi ai đó bắt đầu / kết thúc live.
 
-Chạy hoàn toàn trên **Cloudflare Workers** (không cần máy chủ). Code mới chỉ được deploy khi bấm **/update** trên Telegram (hoặc *Run workflow* trên GitHub) — không tự động, không kiểm tra định kỳ.
+Chạy hoàn toàn trên **Cloudflare Workers** (không cần máy chủ). **Đẩy code lên nhánh `main` là bot tự cập nhật** (xem "Tự cập nhật" bên dưới).
 
 ## Cài đặt (1 lần)
 
@@ -27,7 +27,7 @@ Repo → *Settings → Secrets and variables → Actions → New repository secr
 | `TELEGRAM_BOT_TOKEN` | token từ @BotFather | cho bot |
 | `TELEGRAM_OWNER_ID` | Telegram user ID của bạn | không (nếu bỏ trống, người đầu tiên bấm /start là chủ) |
 | `TIKTOK_COOKIE` | cookie TikTok (nếu phòng live yêu cầu đăng nhập) | không |
-| `GH_TOKEN` | GitHub fine-grained token, quyền **Actions: Read and write** cho repo này (để /update chạy được) | cho /update |
+| `GH_TOKEN` | GitHub fine-grained token, quyền **Actions: Read and write** cho repo này (để lệnh /update chạy được) | cho /update |
 | `FACEBOOK_COOKIE` | cookie Facebook (bắt buộc nếu theo dõi Facebook; nên dùng tài khoản phụ) | cho Facebook |
 
 Sau đó vào tab **Actions → Deploy Worker → Run workflow**.
@@ -37,8 +37,19 @@ Tạo **Private Plugin** → Strategy **Polling** → Polling URL:
 `https://trmnl-live.<subdomain>.workers.dev/trmnl`
 Markup: dán nội dung file [`trmnl/full.liquid`](trmnl/full.liquid).
 
+## Tự cập nhật
+Mỗi lần có code mới trên `main`, GitHub Actions (`.github/workflows/deploy.yml`) tự làm, mất khoảng 2 phút:
+1. chạy bài thử `npm test` và đóng gói thử; không qua thì dừng, bot vẫn chạy bản cũ;
+2. đưa lên Cloudflare, rồi hỏi `/health` và `/setup` của bot thật (`scripts/release.mjs`);
+3. bản mới chạy lỗi thì tự quay về bản đang chạy trước đó;
+4. nhắn Telegram cho chủ bot: ✅ khi xong, ⚠️ hoặc ↩️ khi lỗi. Dòng 📝 trong tin nhắn là **tiêu đề commit**, nên viết tiêu đề bằng tiếng Việt, nói rõ có gì mới.
+
+Chỉ sửa README, `lab/`, `test/` thì bot không cập nhật. Vì `main` là bot thật, muốn thử trước thì đẩy lên nhánh khác rồi chạy workflow *Lab* trên nhánh đó (`mode=release` thử cả đường quay về bản cũ, trên Worker thử nghiệm).
+
+Lệnh **/update** vẫn còn để chạy lại khi cần, ví dụ vừa thêm secret trên GitHub.
+
 ## Lệnh Telegram
-`/status` `/shot` `/shot tên` `/add link` (TikTok/YouTube/Facebook) `/add yt tên` `/add fb tên` `/add tt tên` `/remove tên` `/list` `/settings` `/trmnl` `/help`
+`/status` `/shot` `/shot tên` `/add link` (TikTok/YouTube/Facebook) `/add yt tên` `/add fb tên` `/add tt tên` `/remove tên` `/list` `/settings` `/preview` `/trmnl` `/version` `/update` `/help`
 
 - TikTok: lấy 1 khung hình từ chính luồng video mà trang live đang tải (xem "Cách lấy hình" bên dưới); dự phòng ảnh cover.
 - YouTube: trình duyệt của Cloudflare từ Chrome 159 (14/12/2026) thiếu bộ giải mã nên không phát được live YouTube. Bot dùng **ảnh xem trước của buổi live** (`src/yt-preview.js`): các ảnh nhỏ trang live gửi cho người xem để hiện khi rê chuột trên thanh thời gian. Là cảnh thật, trễ 20–60 giây, mỗi khung 159×90 điểm ảnh; bot lấy khung rõ nhất trong vài giây cuối, nâng sáng cảnh tối rồi phóng to.

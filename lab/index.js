@@ -44,6 +44,10 @@ export default {
 async function run(req, env) {
   const url0 = new URL(req.url);
   if (url0.pathname === '/v') return new Response(env.LABV || '');
+  // Hai địa chỉ mà scripts/release.mjs hỏi sau mỗi lần cập nhật. /health là mã thật của bot chính (chỉ đọc KV);
+  // BROKEN=1 giả làm bản hỏng để thử đường tự quay về bản cũ. Không gọi /setup thật: nó sẽ kéo Telegram sang Worker này.
+  if (url0.pathname === '/health') return env.BROKEN ? new Response('{"ok":false,"error":"bản hỏng để thử"}', { status: 500 }) : main.fetch(new Request('https://lab/health'), { ...env, VERSION: env.LABV }, {});
+  if (url0.pathname === '/setup') return Response.json({ ok: true, version: env.LABV });
   // Worker thử nghiệm mở trình duyệt (tốn phút trình duyệt) → chỉ chạy khi có khoá do lượt chạy GitHub Actions đặt
   if (!env.LABKEY || url0.searchParams.get('k') !== env.LABKEY) return new Response('locked', { status: 403 });
   if (url0.pathname === '/limits') {

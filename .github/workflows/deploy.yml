@@ -1,9 +1,25 @@
 name: Deploy Worker
 
-# Chỉ deploy khi bấm /update trên Telegram (hoặc Run workflow trên GitHub)
+# Bot tự cập nhật: đẩy code lên nhánh main là chạy. Chỉ sửa README, lab/, test/ thì không cần đưa lên bot.
+# Chạy lại bằng tay: /update trên Telegram hoặc nút Run workflow.
 on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'trmnl/**'
+      - 'scripts/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'wrangler.toml'
+      - '.github/workflows/deploy.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+# Mỗi lúc chỉ một lượt; lượt đang chạy luôn được chạy cho xong
 concurrency:
   group: deploy
   cancel-in-progress: false
@@ -11,9 +27,13 @@ concurrency:
 jobs:
   deploy:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+    defaults:
+      run:
+        shell: bash # có pipefail: lệnh nào hỏng là dừng, không báo nhầm thành công
     steps:
       - uses: actions/checkout@v4
 
@@ -21,30 +41,35 @@ jobs:
         with:
           node-version: 22
 
+      # Dòng 📝 trong tin nhắn Telegram là tiêu đề commit
+      - name: Ghi phiên bản
+        run: |
+          MSG=$(git log -1 --pretty=%s)
+          { echo "VERSION=${GITHUB_SHA::7}"; echo "VERSION_MSG=$MSG"; } >> "$GITHUB_ENV"
+          VERSION="${GITHUB_SHA::7}" VERSION_MSG="$MSG" node -e '
+            const t = (k) => k + " = " + JSON.stringify(process.env[k]) + "\n";
+            require("fs").appendFileSync("wrangler.toml", "\n[vars]\n" + t("VERSION") + t("VERSION_MSG"));
+          '
+          tail -3 wrangler.toml
+
       - name: Cài thư viện
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Tạo / tìm KV namespace
         run: node scripts/ensure-kv.mjs
 
-      - name: Ghi phiên bản
+      - name: Kiểm tra bản mới trước khi đưa lên
+        id: test
         run: |
-          node -e '
-            const fs = require("fs");
-            const msg = require("child_process").execSync("git log -1 --pretty=%s").toString().trim();
-            const t = "\n[vars]\nVERSION = " + JSON.stringify(process.env.GITHUB_SHA.slice(0, 7)) +
-              "\nVERSION_MSG = " + JSON.stringify(msg) + "\n";
-            fs.appendFileSync("wrangler.toml", t);
-          '
-          tail -4 wrangler.toml
+          npm test
+          npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/dist"
 
-      - name: Deploy lên Cloudflare
-        id: deploy
-        run: |
-          npx wrangler deploy 2>&1 | tee deploy.log
-          URL=$(grep -oE 'https://[a-zA-Z0-9.-]+\.workers\.dev' deploy.log | head -1)
-          echo "url=$URL" >> "$GITHUB_OUTPUT"
-          echo "Worker URL: $URL"
+      - name: Nhớ bản đang chạy
+        id: before
+        run: node scripts/release.mjs before
+
+      - name: Đưa bản mới lên Cloudflare
+        run: npx wrangler deploy
 
       - name: Đưa secrets vào Worker (nếu có)
         env:
@@ -61,11 +86,21 @@ jobs:
             fi
           done
 
-      - name: Kết nối webhook Telegram
-        if: ${{ steps.deploy.outputs.url != '' }}
-        run: |
-          # Cloudflare cần chừng nửa phút để bản mới có ở mọi nơi; gọi sớm sẽ trúng bản cũ và bot không báo "Đã cập nhật xong"
-          sleep 30
-          curl -s "${{ steps.deploy.outputs.url }}/setup" || true
-          echo
-          echo "TRMNL Polling URL: ${{ steps.deploy.outputs.url }}/trmnl"
+      - name: Kiểm tra bot thật, nối lại Telegram
+        run: node scripts/release.mjs verify
+
+      - name: Có lỗi → quay về bản cũ
+        id: undo
+        if: failure() && steps.before.outputs.id != ''
+        env:
+          BEFORE: ${{ steps.before.outputs.id }}
+        run: node scripts/release.mjs undo
+
+      - name: Có lỗi → nhắn Telegram
+        if: failure()
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_OWNER_ID: ${{ secrets.TELEGRAM_OWNER_ID }}
+          STAGE: ${{ steps.test.outcome == 'failure' && 'test' || steps.undo.outputs.stage }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: node scripts/release.mjs report

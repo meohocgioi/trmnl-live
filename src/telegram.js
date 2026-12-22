@@ -66,7 +66,7 @@ const COMMANDS = [
   { command: 'settings', description: '⚙️ Cài đặt' },
   { command: 'preview', description: '🖼 Xem trước màn hình TRMNL' },
   { command: 'trmnl', description: '🔗 Link Polling URL cho TRMNL' },
-  { command: 'update', description: '🔄 Cập nhật code mới nhất từ GitHub' },
+  { command: 'update', description: '🔄 Chạy lại cập nhật (bình thường bot tự làm)' },
   { command: 'version', description: '🏷 Phiên bản đang chạy' },
   { command: 'help', description: '❓ Hướng dẫn' },
 ];
@@ -80,14 +80,20 @@ export async function setupWebhook(env, origin) {
   });
   const commands = await tg(env, 'setMyCommands', { commands: COMMANDS });
 
-  // Báo chủ bot khi vừa cập nhật phiên bản mới
+  // Nhắn chủ bot khi bot vừa tự lên bản mới, hoặc khi chính chủ bot vừa gõ /update (kể cả lúc không có gì mới)
   let notified = false;
   const cfg = await getConfig(env);
   const owner = env.TELEGRAM_OWNER_ID || cfg.ownerId;
-  if (owner && env.VERSION && (await env.KV.get('notifiedVersion')) !== env.VERSION) {
-    await sendMsg(env, owner, `✅ <b>Đã cập nhật xong!</b>\n🏷 Phiên bản <code>${esc(env.VERSION)}</code>\n📝 ${esc(env.VERSION_MSG || '')}`, MAIN_KB);
-    await env.KV.put('notifiedVersion', env.VERSION);
-    notified = true;
+  if (owner && env.VERSION) {
+    const [told, asked] = await Promise.all([env.KV.get('notifiedVersion'), env.KV.get('updateAsked')]);
+    const isNew = told !== env.VERSION;
+    if (isNew || asked) {
+      const head = !isNew ? 'Đã chạy lại xong, không có bản nào mới hơn.' : asked ? 'Đã cập nhật xong!' : 'Bot vừa tự cập nhật xong!';
+      const r = await sendMsg(env, owner, `✅ <b>${head}</b>\n🏷 Phiên bản <code>${esc(env.VERSION)}</code>\n📝 ${esc(env.VERSION_MSG || '')}`, MAIN_KB);
+      notified = !!r.ok;
+      if (notified && isNew) await env.KV.put('notifiedVersion', env.VERSION);
+      if (notified && asked) await env.KV.delete('updateAsked');
+    }
   }
   return { ok: !!webhook.ok, version: env.VERSION || null, notified, webhook, commands };
 }
@@ -234,7 +240,7 @@ const HELP =
   `/preview – xem trước màn hình TRMNL (đúng như lần refresh tới)\n` +
   `/preview all – xem trước cả 4 cỡ (full, nửa ngang, nửa dọc, 1/4)\n` +
   `/trmnl – link Polling URL cho TRMNL\n` +
-  `/update – cập nhật code mới nhất từ GitHub (chỉ khi bạn bấm)\n` +
+  `/update – chạy lại cập nhật khi cần (bình thường có bản mới là bot tự cập nhật)\n` +
   `/version – phiên bản đang chạy`;
 
 async function sendLivePhotos(env, chatId, st, names) {
@@ -469,7 +475,7 @@ async function processUpdate(env, upd, origin, dedupKey) {
       if (e.plat === 'fb' && !env.FACEBOOK_COOKIE) {
         note = '\n\n⚠️ <b>Facebook bắt đăng nhập</b> mới xem được trạng thái live. Cần thêm secret <code>FACEBOOK_COOKIE</code> trên GitHub (nên dùng tài khoản Facebook phụ). Chưa có thì sẽ hiện ❓.';
       }
-      if (e.plat === 'yt') note = '\n\n<i>YouTube dùng ảnh thumbnail live (YouTube tự cập nhật vài phút/lần), không tốn quota trình duyệt.</i>';
+      if (e.plat === 'yt') note = '\n\n<i>Khi kênh live, bot lấy cảnh đang live từ ảnh xem trước của YouTube (hơi mờ, chậm khoảng nửa phút). Buổi live nào không có loại ảnh này thì dùng thumbnail.</i>';
       await sendMsg(env, chatId, `✅ Đã thêm ${I.P.icon} <b>${esc(I.display)}</b> (${I.P.name}). Đang kiểm tra…${note}`);
       return doShot(env, chatId, e.id);
     }
@@ -488,7 +494,7 @@ async function processUpdate(env, upd, origin, dedupKey) {
       return doPreview(env, chatId, /^(all|tat ca|tất cả)$/i.test(arg), origin);
     case '/version':
       return sendMsg(env, chatId,
-        `🏷 Phiên bản đang chạy: <code>${esc(env.VERSION || 'chưa rõ')}</code>\n📝 ${esc(env.VERSION_MSG || '')}`);
+        `🏷 Phiên bản đang chạy: <code>${esc(env.VERSION || 'chưa rõ')}</code>\n📝 ${esc(env.VERSION_MSG || '')}\n🔄 Có bản mới là bot tự cập nhật rồi nhắn cho bạn.`);
     case '/update': {
       if (!env.GH_TOKEN) {
         return sendMsg(env, chatId,
@@ -508,8 +514,9 @@ async function processUpdate(env, upd, origin, dedupKey) {
       if (r.status !== 204) {
         return sendMsg(env, chatId, `❌ Không gọi được GitHub (HTTP ${r.status}).\n<code>${esc((await r.text()).slice(0, 300))}</code>`);
       }
+      await env.KV.put('updateAsked', '1', { expirationTtl: 1800 });
       return sendMsg(env, chatId,
-        `🔄 <b>Đang cập nhật…</b>\nĐang chạy: <code>${esc(env.VERSION || '?')}</code>\nKhoảng 1 phút nữa bot sẽ báo ✅ khi xong.`);
+        `🔄 <b>Đang cập nhật…</b>\nĐang chạy: <code>${esc(env.VERSION || '?')}</code>\nKhoảng 2 phút nữa bot sẽ nhắn khi xong.\n\n<i>Lần sau không cần gõ lệnh này: có bản mới là bot tự cập nhật.</i>`);
     }
     case '/trmnl':
       return sendMsg(
