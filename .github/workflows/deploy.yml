@@ -64,7 +64,8 @@ jobs:
       - name: Kết nối webhook Telegram
         if: ${{ steps.deploy.outputs.url != '' }}
         run: |
-          sleep 5
+          # Cloudflare cần chừng nửa phút để bản mới có ở mọi nơi; gọi sớm sẽ trúng bản cũ và bot không báo "Đã cập nhật xong"
+          sleep 30
           curl -s "${{ steps.deploy.outputs.url }}/setup" || true
           echo
           echo "TRMNL Polling URL: ${{ steps.deploy.outputs.url }}/trmnl"

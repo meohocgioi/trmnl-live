@@ -29,7 +29,9 @@ export async function renderHtml(view, data) {
 </head><body>${body}</body></html>`;
 }
 
-// (chạy trong trang) Đổi ảnh chụp sang đen trắng: chữ, khung → cắt ngưỡng cho nét; vùng ảnh → rắc điểm Floyd–Steinberg như TRMNL
+// (chạy trong trang) Đổi ảnh chụp sang đen trắng: chữ, khung → cắt ngưỡng cho nét; vùng ảnh → rắc điểm Floyd–Steinberg như TRMNL,
+// rồi gộp mỗi 4 điểm kề nhau thành một sắc xám (như hình xem trước của TRMNL, và như mắt thấy khi nhìn màn hình).
+// Để nguyên từng điểm đen trắng thì Telegram thu nhỏ ảnh sẽ bị rỗ.
 export const TO_EINK = async (b64) => {
   const boxes = [...document.images].map((im) => im.getBoundingClientRect()).filter((r) => r.width && r.height);
   const img = new Image();
@@ -40,7 +42,7 @@ export const TO_EINK = async (b64) => {
   const g = c.getContext('2d');
   g.drawImage(img, 0, 0);
   const im = g.getImageData(0, 0, w, h), p = im.data;
-  const l = new Float32Array(w * h), pic = new Uint8Array(w * h);
+  const l = new Float32Array(w * h), pic = new Uint8Array(w * h), bw = new Uint8Array(w * h);
   for (let i = 0; i < l.length; i++) l[i] = 0.299 * p[i * 4] + 0.587 * p[i * 4 + 1] + 0.114 * p[i * 4 + 2];
   for (const r of boxes) {
     for (let y = Math.max(0, Math.floor(r.top)); y < Math.min(h, Math.ceil(r.bottom)); y++) pic.fill(1, y * w + Math.max(0, Math.floor(r.left)), y * w + Math.min(w, Math.ceil(r.right)));
@@ -50,6 +52,17 @@ export const TO_EINK = async (b64) => {
     for (let x = 0; x < w; x++) {
       const i = y * w + x, v = l[i] < 128 ? 0 : 255;
       if (pic[i]) { const e = l[i] - v; add(x + 1, y, (e * 7) / 16); add(x - 1, y + 1, (e * 3) / 16); add(x, y + 1, (e * 5) / 16); add(x + 1, y + 1, e / 16); }
+      bw[i] = v;
+    }
+  }
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = y * w + x;
+      let v = bw[i];
+      if (pic[i]) {
+        const r = x + 1 < w && pic[i + 1] ? 1 : 0, d = y + 1 < h && pic[i + w] ? w : 0;
+        v = (v + bw[i + r] + bw[i + d] + bw[i + r + d]) / 4;
+      }
       p[i * 4] = p[i * 4 + 1] = p[i * 4 + 2] = v; p[i * 4 + 3] = 255;
     }
   }
