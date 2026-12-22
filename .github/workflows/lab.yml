@@ -64,8 +64,12 @@ jobs:
           fi
           if [ "$MODE" = "yt" ]; then
             # YouTube: nguyên vòng kiểm tra của bot (vùng KV riêng), rồi giả lập TRMNL lấy dữ liệu
-            for H in $YT; do echo "RUNCHECK $H $(call "$B/runcheck?$K&id=yt-$H" | tr -d '\n' | head -c 1500)"; done
-            for H in $YT; do echo "SIM $H $(call "$B/trmnlsim?$K&n=2&gap=20000&ids=yt-$H" | tr -d '\n' | head -c 3000)"; done
+            for H in $YT; do
+              VID=$(call "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null)
+              [ -z "$VID" ] && { echo "RUNCHECK $H: không live"; continue; }
+              echo "RUNCHECK $H $(call "$B/runcheck?$K&id=yt-$H" | tr -d '\n' | head -c 1500)"
+              echo "SIM $H $(call "$B/trmnlsim?$K&keep=1&n=2&gap=30000&ids=yt-$H" | tr -d '\n' | head -c 2500)"
+            done
             echo ok > yt.png; exit 0
           fi
           # Chạy nguyên vòng kiểm tra của bot (ghi vào vùng KV riêng) với từng tài khoản TikTok, dừng ở tài khoản đầu tiên đang live và lấy được hình

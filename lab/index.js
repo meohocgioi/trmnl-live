@@ -175,12 +175,16 @@ async function run(req, env) {
         getWithMetadata: (k, ...a) => kv.getWithMetadata(pre + k, ...a),
       },
     };
-    await senv.KV.put('config', JSON.stringify({ users: ids, intervalMin: 10, shotMode: 'screen', notify: false, plan: 'paid', browserDailySec: 2400, flags: {} }));
-    await senv.KV.delete('state');
-    await senv.KV.delete('fresh');
-    let r0 = await runCheck(senv, { force: true, forceShot: true, origin: url0.origin });
+    // keep=1: dùng tiếp trạng thái do /runcheck vừa ghi (như bot thật: mỗi buổi live chỉ mở trang YouTube 1 lần)
+    const keep = url0.searchParams.get('keep') === '1';
+    if (!keep) {
+      await senv.KV.put('config', JSON.stringify({ users: ids, intervalMin: 10, shotMode: 'screen', notify: false, plan: 'paid', browserDailySec: 2400, flags: {} }));
+      await senv.KV.delete('state');
+      await senv.KV.delete('fresh');
+    }
+    let r0 = keep ? { st: JSON.parse((await senv.KV.get('state')) || '{"users":{}}') } : await runCheck(senv, { force: true, forceShot: true, origin: url0.origin });
     // TikTok đôi lúc chặn 1 lượt hỏi trạng thái → hỏi lại (tối đa 2 lần) để bài thử có người đang live
-    for (let k = 0; k < 2 && ids.some((id) => r0.st.users[id]?.unknown); k++) {
+    for (let k = 0; !keep && k < 2 && ids.some((id) => r0.st.users[id]?.unknown); k++) {
       await new Promise((r) => setTimeout(r, 4000));
       r0 = await runCheck(senv, { force: true, forceShot: true, origin: url0.origin });
     }
