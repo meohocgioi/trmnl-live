@@ -10,3 +10,4 @@ public/ff/814.ffmpeg.js
 public/ff/ffmpeg-core.js
 public/ff/core-*.wasm
 public/ff/core.json
+box/wrangler.lab.toml

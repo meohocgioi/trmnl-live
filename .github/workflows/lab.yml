@@ -49,8 +49,11 @@ jobs:
         run: |
           B=https://trmnl-live-box-lab.meohocgioi.workers.dev
           q() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
-          npx wrangler deploy --config box/wrangler.toml --name trmnl-live-box-lab --var LABV:$GITHUB_SHA --workers-dev 2>&1 | grep -vE "^#|sha256:|Layer already" | tail -60
-          printf '%s' "$LABKEY" | npx wrangler secret put LABKEY --config box/wrangler.toml --name trmnl-live-box-lab | tail -1
+          # bản thử nghiệm: tên khác + cho gọi qua link (có khoá LABKEY)
+          sed -e 's/^name = "trmnl-live-box"/name = "trmnl-live-box-lab"/' -e 's/^workers_dev = false/workers_dev = true/' box/wrangler.toml > box/wrangler.lab.toml
+          set -o pipefail
+          npx wrangler deploy --config box/wrangler.lab.toml --var LABV:$GITHUB_SHA 2>&1 | grep -vE "^#[0-9]+ (sha256|extracting|DONE|CACHED|[0-9.]+ )|Layer already|^Get:|^Selecting|^Unpacking|^Setting up" | tail -70
+          printf '%s' "$LABKEY" | npx wrangler secret put LABKEY --config box/wrangler.lab.toml | tail -1
           get() { curl -s -D h.txt -o out.bin --max-time 170 "$B$1"; }
           # lần đầu Cloudflare cần vài phút để chép hộp đi các nơi → gọi lại tới khi hộp trả lời
           for i in $(seq 1 40); do get "/info?k=$LABKEY"; if grep -q '"chrome"' out.bin; then break; fi; echo "chờ hộp ($i): $(head -c 160 out.bin)"; sleep 10; done
