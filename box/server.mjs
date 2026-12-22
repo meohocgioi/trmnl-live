@@ -50,14 +50,14 @@ http
     try {
       const b = await getBrowser();
       const launch = Date.now() - t0;
-      const r = await shootAll(b, [{ id: 'x', url, cookie: 'SOCS=CAI; CONSENT=YES+1', domain: '.youtube.com', video: true, ownUA: true }], {});
+      const r = await shootAll(b, [{ id: 'x', url, cookie: 'SOCS=CAI; CONSENT=YES+1', domain: '.youtube.com', yt: true, video: true, ownUA: true }], {});
       const x = r.x || { error: 'không có kết quả' };
       const ms = Date.now() - t0;
-      if (!x.img) return json({ error: x.error, blocked: !!x.blocked, bot: /đòi đăng nhập/.test(x.error || ''), launch, ms });
-      res.writeHead(200, { 'content-type': x.type, 'x-shot': JSON.stringify({ via: x.via, w: x.w, h: x.h, src: x.src, launch, ms }) });
+      if (!x.img) return json({ error: x.error, blocked: !!x.blocked, bot: !!x.bot, sb: x.sb, launch, ms });
+      res.writeHead(200, { 'content-type': x.type, 'x-shot': JSON.stringify({ via: x.via, w: x.w, h: x.h, src: x.src, sb: x.sb, launch, ms }) });
       res.end(x.img);
     } catch (e) {
       json({ error: 'hộp Chrome: ' + e.message, ms: Date.now() - t0 }, 500);
     }
   })
-  .listen(PORT, () => console.log('hộp Chrome sẵn sàng, cổng', PORT));
+  .listen(PORT, () => { console.log('hộp Chrome sẵn sàng, cổng', PORT); getBrowser().catch((e) => console.error('mở Chrome lỗi', e.message)); });

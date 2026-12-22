@@ -108,7 +108,8 @@ function budgetLine(cfg, st) {
   const sched = t && t.next
     ? `\n📟 TRMNL lấy dữ liệu ~${Math.round(t.interval / 60000)} phút/lần, lần tới ~<b>${fmtTime(t.next)}</b> → lúc đó bot chụp hình mới rồi mới trả dữ liệu`
     : b.everyMin ? ` · chụp tự động ~${b.everyMin} phút/lần` : '';
-  return `🖥 Trình duyệt hôm nay: <b>${used}s</b> / ${cfg.browserDailySec}s` + sched;
+  const box = b.boxN ? ` · ▶️ hộp Chrome YouTube: <b>${b.boxN} lần</b>` : '';
+  return `🖥 Trình duyệt hôm nay: <b>${used}s</b> / ${cfg.browserDailySec}s` + box + sched;
 }
 
 function budgetSec(st) {
@@ -128,7 +129,7 @@ function userBlock(id, s, now) {
     const v = s.viewers != null && s.viewers !== '' ? `👁 <b>${s.viewers}</b> người xem · ` : '';
     if (s.liveSince) L.push(`   ${v}⏳ live từ ${fmtTime(s.liveSince)} (${fmtDur(now - s.liveSince)})`);
     else if (v) L.push(`   ${v.replace(/ · $/, '')}`);
-    if (s.shotAt) L.push(`   📸 Ảnh lúc ${fmtTime(s.shotAt)} · ${(s.shotKind === 'screen' && s.shotVia === 'stream' ? 'hình từ luồng live' : KIND[s.shotKind]) || 'ảnh'}`);
+    if (s.shotAt) L.push(`   📸 Ảnh lúc ${fmtTime(s.shotAt)} · ${(s.shotKind === 'screen' && VIA[s.shotVia]) || KIND[s.shotKind] || 'ảnh'}`);
     if (s.shotError) L.push(`   ⚠️ <i>${esc(s.shotError)}</i>`);
   }
   if (s.unknown && !longFail) L.push(`   ⚠️ <i>Lần kiểm tra vừa rồi bị ${idInfo(id).P.name} chặn — đang giữ trạng thái lần trước, sẽ thử lại</i>`);
@@ -137,7 +138,8 @@ function userBlock(id, s, now) {
   return L.join('\n');
 }
 
-const KIND = { screen: 'chụp màn hình', thumb: 'thumbnail live', cover: 'ảnh cover' };
+const KIND = { screen: 'chụp màn hình', preview: 'ảnh xem trước của YouTube (mờ)', thumb: 'thumbnail live', cover: 'ảnh cover' };
+const VIA = { stream: 'hình từ luồng live', video: 'hình từ trình phát YouTube' };
 
 function statusText(cfg, st, names) {
   const now = Date.now();
@@ -272,7 +274,7 @@ async function doPreview(env, chatId, all, origin) {
     let cfg = await getConfig(env);
     let st = await getState(env);
     if (Date.now() - (st.lastRun || 0) > 45000) {
-      const r = await runCheck(env, { force: true, jit: true, origin }).catch((e) => { console.error('preview check', e); return null; });
+      const r = await runCheck(env, { force: true, jit: true, yt: true, origin }).catch((e) => { console.error('preview check', e); return null; });
       if (r) ({ cfg, st } = r);
     }
     // Vẽ bằng đúng giao diện + dữ liệu mà TRMNL nhận, ngay trên Cloudflare (không cần khoá TRMNL)

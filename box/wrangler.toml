@@ -3,12 +3,13 @@ name = "trmnl-live-box"
 main = "index.js"
 compatibility_date = "2026-12-01"
 workers_dev = false
+preview_urls = false
 
 [[containers]]
 class_name = "ChromeBox"
 image = "./Dockerfile"
 image_build_context = ".."
-max_instances = 1
+max_instances = 2
 
 # 2 vCPU / 6 GiB: đủ để Chrome giải mã video bằng phần mềm; chỉ tính tiền lúc hộp đang mở
 [containers.instance_type]

@@ -7,7 +7,7 @@
 //  - "page" (YouTube, Facebook, dự phòng cho TikTok): chờ video phát trong trang rồi chụp đúng khung video.
 //    YouTube: nếu trang hỏi "Sign in to confirm you're not a bot" hoặc báo trình duyệt không phát được thì dừng, không lách.
 //    (Đã thử đọc luồng YouTube từ dữ liệu trang: trang không kèm link HLS/DASH, còn link từng định dạng thì YouTube trả 403.)
-import { UA } from './tiktok.js';
+import { UA } from './ua.js';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -182,8 +182,20 @@ export function waitState(page, ms = 15000) {
     .catch(() => null);
 }
 
+// (chạy trong trang xem YouTube) mẫu link "ảnh xem trước" của buổi live mà trang gửi kèm cho người xem → xem yt-preview.js
+const YT_PREVIEW = () => {
+  try {
+    const p = window.ytInitialPlayerResponse;
+    if (p.playabilityStatus.status !== 'OK') return null;
+    const spec = p.storyboards.playerLiveStoryboardSpecRenderer.spec;
+    const start = Date.parse(p.microformat.playerMicroformatRenderer.liveBroadcastDetails.startTimestamp);
+    const seg = p.streamingData.adaptiveFormats.map((f) => f.targetDurationSec).find((x) => x > 0);
+    return spec && start && seg ? { vid: p.videoDetails.videoId, spec, start, seg } : null;
+  } catch { return null; }
+};
+
 // YouTube: đang chiếu quảng cáo thì chờ như người xem (không chặn quảng cáo; hiện nút "Bỏ qua" thì bấm). true = đã tới phần live
-async function waitAds(page, ms = 35000) {
+async function waitAds(page, ms = 20000) {
   const end = Date.now() + ms;
   for (;;) {
     const ad = await page
@@ -356,9 +368,10 @@ export async function captureVideo(page) {
 /**
  * Lấy hình nhiều phòng live trong 1 lần mở trình duyệt.
  * targets: [{ id, url, cookie, domain, stream, quick, streamOnly }]   stream=true → TikTok: lấy hình từ luồng .flv của phòng
- *   video=true → YouTube: lấy thẳng khung hình từ thẻ <video> đang phát; ownUA=true → không đổi tên trình duyệt
+ *   yt=true → trang xem YouTube (kèm mẫu link ảnh xem trước vào kết quả); video=true → lấy thẳng khung hình từ thẻ <video>;
+ *   ownUA=true → không đổi tên trình duyệt
  * opts.origin: địa chỉ công khai của Worker (nơi có trang giải mã /ff/)
- * Trả: { id: { img, type, via } | { error, blocked? } }   blocked=true: trang từ chối/không phát được → nên giãn lượt thử
+ * Trả: { id: { img, type, via, sb? } | { error, blocked?, bot?, sb? } }   blocked=true: trang từ chối/không phát được → nên giãn lượt thử
  */
 export async function shootAll(browser, targets, opts = {}) {
   const results = {};
@@ -423,7 +436,7 @@ export async function shootAll(browser, targets, opts = {}) {
         const pr = await captureVideo(page);
         results[t.id] = pr.img || !streamErr ? pr : { ...pr, error: streamErr };
       } else if (state === 'bot') {
-        results[t.id] = { error: BOT_MSG, blocked: true };
+        results[t.id] = { error: BOT_MSG, blocked: true, bot: true };
       } else if (state === 'noplay') {
         results[t.id] = { error: NOPLAY_MSG, blocked: true };
       } else {
@@ -432,6 +445,11 @@ export async function shootAll(browser, targets, opts = {}) {
     } catch (e) {
       results[t.id] = { error: e.message };
     } finally {
+      // Trang YouTube mở được (không bị hỏi robot) → kèm mẫu link ảnh xem trước để dùng khi chưa có hình nét
+      if (t.yt && results[t.id] && !results[t.id].bot) {
+        const sb = await page.evaluate(YT_PREVIEW).catch(() => null);
+        if (sb) results[t.id].sb = sb;
+      }
       // opts.onResult(id, kết quả): báo ngay khi xong từng người (song song với việc đóng trang)
       // → bên gọi lưu hình luôn, không phải chờ cả lượt.
       const told = opts.onResult ? Promise.resolve().then(() => opts.onResult(t.id, results[t.id])).catch(() => {}) : null;

@@ -27,6 +27,17 @@ jobs:
       - name: Tạo / tìm KV namespace
         run: node scripts/ensure-kv.mjs
 
+      # Hộp Chrome cho YouTube: lỗi ở đây không được làm hỏng việc cập nhật bot
+      - name: Hộp Chrome cho YouTube (Cloudflare Containers)
+        id: box
+        continue-on-error: true
+        timeout-minutes: 12
+        run: node scripts/deploy-box.mjs
+
+      - name: Nối hộp Chrome vào bot
+        if: ${{ steps.box.outputs.box == 'ready' }}
+        run: printf '\n[[services]]\nbinding = "BOX"\nservice = "trmnl-live-box"\n' >> wrangler.toml
+
       - name: Ghi phiên bản
         run: |
           node -e '

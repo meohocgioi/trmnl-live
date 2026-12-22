@@ -1,6 +1,6 @@
 // Kiểm tra trạng thái live của 1 user TikTok (không dùng trình duyệt -> không tốn quota)
-export const UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+import { UA } from './ua.js';
+export { UA };
 
 function headers(env, extra = {}) {
   const h = {

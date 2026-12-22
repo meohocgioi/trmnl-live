@@ -8,7 +8,7 @@ RUN apt-get update \
 WORKDIR /app
 COPY box/package.json ./
 RUN npm install --omit=dev --no-audit --no-fund
-COPY src/shot-core.js src/tiktok.js ./src/
+COPY src/shot-core.js src/ua.js ./src/
 COPY box/server.mjs ./
 EXPOSE 8080
 CMD ["node", "server.mjs"]

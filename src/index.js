@@ -1,5 +1,5 @@
 import { runCheck, freshShots } from './check.js';
-import { getConfig, getState, getImage, getPolls, recordPoll, pollSchedule, jitDue } from './store.js';
+import { getConfig, getState, getImage, getPolls, recordPoll, pollSchedule, jitDue, ytDue } from './store.js';
 import { handleTelegram, setupWebhook } from './telegram.js';
 import { buildPayload } from './payload.js';
 
@@ -102,7 +102,9 @@ async function tick(env) {
   const now = Date.now();
   const sch = pollSchedule(await getPolls(env), now);
   if (sch && now >= sch.from && now <= sch.to) {
-    if (jitDue(sch, await getConfig(env), await getState(env), now)) return runCheck(env, { force: true, jit: true });
+    const [cfg, st] = await Promise.all([getConfig(env), getState(env)]);
+    if (env.BOX && ytDue(sch, cfg, st, now)) return runCheck(env, { force: true, yt: true }); // hình nét YouTube cho lượt TRMNL này
+    if (jitDue(sch, cfg, st, now)) return runCheck(env, { force: true, jit: true });
   }
   return runCheck(env);
 }

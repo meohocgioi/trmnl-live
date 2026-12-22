@@ -44,8 +44,10 @@ export function mergeFresh(st, f) {
   for (const [id, x] of Object.entries(f.users || {})) {
     const u = st.users[id];
     if (!u || !x || !(x.shotAt > (u.shotAt || 0))) continue;
-    Object.assign(u, x, { shotError: null });
-    delete u.hold;
+    const { sbOff, ...rest } = x;
+    Object.assign(u, rest);
+    if (x.shotKind === 'preview') { if (u.sb && sbOff != null) u.sb.off = sbOff; } // ảnh xem trước YouTube: vẫn đang nghỉ mở trang
+    else { u.shotError = null; delete u.hold; }
   }
   if (f.sync) st.sync = f.sync;
   st.budget = st.budget || { day: '', ms: 0 };
@@ -129,11 +131,22 @@ export function jitDue(sch, cfg, st, now = Date.now()) {
   if (!(now - sy.at < sch.interval * 2 + 10 * 60000)) return false; // kết quả đó đã cũ (phiên live trước) → bỏ qua
   if (now < sch.from || now > sch.to) return false;
   if ((cfg.shotMode || 'screen') !== 'screen') return false;
-  // chỉ tính người có thể lấy được hình (bỏ người đang bị trang chặn và bot đang nghỉ thử)
+  // chỉ tính người có thể lấy được hình (bỏ người đang bị trang chặn và bot đang nghỉ thử; YouTube có lịch riêng — ytDue)
   const anyLive = (cfg.users || []).some((id) => {
     const u = (st.users || {})[id];
-    return u && u.live && flagsOf(cfg, id).screen && !(u.hold && u.hold.until > now);
+    return u && u.live && !id.startsWith('yt-') && flagsOf(cfg, id).screen && !(u.hold && u.hold.until > now);
   });
   if (!anyLive) return false;
   return now - ((st.budget && st.budget.lastShotAt) || 0) > 45000;
+}
+
+// YouTube: hộp Chrome cần ~5–15 giây để lấy hình, lâu hơn thời gian TRMNL chịu chờ → lấy đón trước.
+// Đúng 1 lần cho mỗi lượt TRMNL: ngay khi vào khoảng TRMNL sắp lấy dữ liệu (thường 2–3 phút trước đó).
+export function ytDue(sch, cfg, st, now = Date.now()) {
+  if (!sch || !trmnlAwake(sch, now) || now < sch.from || now > sch.to) return false;
+  if ((cfg.shotMode || 'screen') !== 'screen') return false;
+  return (cfg.users || []).some((id) => {
+    const u = (st.users || {})[id];
+    return id.startsWith('yt-') && u && u.live && flagsOf(cfg, id).screen && !(u.hold && u.hold.until > now) && (u.shotTriedAt || 0) < sch.from;
+  });
 }
