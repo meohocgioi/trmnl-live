@@ -38,7 +38,7 @@ Tạo **Private Plugin** → Strategy **Polling** → Polling URL:
 Markup: dán nội dung file [`trmnl/full.liquid`](trmnl/full.liquid).
 
 ## Tự cập nhật
-Mỗi lần có code mới trên `main`, GitHub Actions (`.github/workflows/deploy.yml`) tự làm, mất khoảng 2 phút:
+Mỗi lần có code mới trên `main`, GitHub Actions (`.github/workflows/deploy.yml`) tự làm, mất khoảng 1–2 phút:
 1. chạy bài thử `npm test` và đóng gói thử; không qua thì dừng, bot vẫn chạy bản cũ;
 2. đưa lên Cloudflare, rồi hỏi `/health` và `/setup` của bot thật (`scripts/release.mjs`);
 3. bản mới chạy lỗi thì tự quay về bản đang chạy trước đó;
