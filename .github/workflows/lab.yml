@@ -1,112 +1,21 @@
 name: Lab (thử nghiệm)
-
 on:
   workflow_dispatch:
     inputs:
-      ids:
-        description: 'Id TikTok cần thử, cách nhau bằng dấu cách (bỏ trống = danh sách mặc định)'
-        required: false
-        default: ''
-      sim:
-        description: 'Id (cách nhau bằng dấu phẩy, tối đa 4) cho bài giả lập TRMNL lấy dữ liệu'
-        required: false
-        default: 'tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official'
-      mode:
-        description: 'std = bài thử thường | ytprobe = xem trình duyệt/trang live YouTube | yt = vòng kiểm tra của bot với kênh YouTube | release = thử tự cập nhật và tự quay về bản cũ'
-        required: false
-        default: 'std'
-      yt:
-        description: 'Kênh YouTube cần thử (tên sau dấu @, cách nhau bằng dấu cách)'
-        required: false
-        default: 'tructiepgame-official LofiGirl aljazeeraenglish'
-
+      mode: { default: '' }
+      yt: { default: '' }
 jobs:
   lab:
     runs-on: ubuntu-latest
     env:
-      IDS: ${{ inputs.ids }}
-      SIM: ${{ inputs.sim }}
-      MODE: ${{ inputs.mode }}
-      YT: ${{ inputs.yt }}
-      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-      CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      T: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+      A: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      V: ${{ inputs.yt }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install --no-audit --no-fund
-      - name: Chuẩn bị trang giải mã /ff/
-        run: node scripts/prep-ff.mjs
-      - name: Deploy lab worker
-        run: |
-          npx wrangler deploy --config lab/wrangler.toml --var LABV:$GITHUB_SHA
-          # khoá ngẫu nhiên cho lượt thử này (không in ra log)
-          K=$(openssl rand -hex 16); echo "::add-mask::$K"; echo "LABKEY=$K" >> "$GITHUB_ENV"
-          printf '%s' "$K" | npx wrangler secret put LABKEY --config lab/wrangler.toml
-      # Tự cập nhật (scripts/release.mjs) với Cloudflare thật nhưng trên Worker thử nghiệm: bản tốt → giữ; bản hỏng → tự quay về bản tốt
-      - name: Thử tự cập nhật
-        if: inputs.mode == 'release'
-        env:
-          WORKER: trmnl-live-lab
-          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
-          TELEGRAM_OWNER_ID: ${{ secrets.TELEGRAM_OWNER_ID }}
-        run: |
-          npm test > test.log 2>&1 || { cat test.log; exit 1; }; tail -9 test.log | head -3
-          echo "=== bản tốt"; VERSION=$GITHUB_SHA node scripts/release.mjs verify
-          GITHUB_OUTPUT=o1 node scripts/release.mjs before; export BEFORE=$(sed -n 's/^id=//p' o1)
-          echo "=== bản hỏng"; npx wrangler deploy --config lab/wrangler.toml --var LABV:hong --var BROKEN:1 | tail -2
-          export VERSION=hong
-          T=$SECONDS; if node scripts/release.mjs verify; then echo "SAI: không nhận ra bản hỏng"; exit 1; fi; echo "nhận ra sau $((SECONDS-T)) giây"
-          T=$SECONDS; GITHUB_OUTPUT=o2 node scripts/release.mjs undo; grep '^stage=rolledback' o2; echo "quay về sau $((SECONDS-T)) giây"
-          GITHUB_OUTPUT=o3 node scripts/release.mjs undo; grep '^stage=kept' o3
-          sleep 5; R=$(curl -s https://trmnl-live-lab.meohocgioi.workers.dev/v); [ "$R" = "$GITHUB_SHA" ] || { echo "SAI: đang chạy '$R'"; exit 1; }
-          echo "=== tin nhắn sẽ gửi (không gửi thật)"; VERSION_MSG='Thử nghiệm' STAGE=$(sed -n 's/^stage=//p' o2 | tail -1) node scripts/release.mjs report --dry
-          echo ok > yt.png
-      - name: Test
-        if: inputs.mode != 'release'
-        run: |
-          B=https://trmnl-live-lab.meohocgioi.workers.dev
-          K="k=$LABKEY"
-          q() { python3 -c "import urllib.parse,sys;print(urllib.parse.quote(sys.argv[1],safe=''))" "$1"; }
-          # khoá mới cần vài giây mới có ở mọi nơi → gọi lại nếu còn bị "locked"
-          call() { for n in 1 2 3 4 5 6 7 8; do R=$(curl -s --max-time 150 "$1"); [ "$R" != "locked" ] && break; sleep 4; done; printf '%s' "$R"; }
-          for i in $(seq 1 30); do [ "$(curl -s --max-time 10 $B/v)" = "$GITHUB_SHA" ] && break; sleep 3; done
-          sleep 10; echo "lab version: $(call "$B/v")"; echo "khong khoa: $(curl -s -o /dev/null -w '%{http_code}' "$B/limits")"
-          if [ "$MODE" = "ytprobe" ]; then
-            for H in $YT; do
-              VID=$(call "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null)
-              echo "=== $H live=$VID"; [ -z "$VID" ] && continue
-              echo "LAB   $(call "$B/ytprobe?$K&lab=1&v=$VID")"
-              echo "STD   $(call "$B/ytprobe?$K&v=$VID")"
-            done
-            echo ok > yt.png; exit 0
-          fi
-          if [ "$MODE" = "yt" ]; then
-            # YouTube: nguyên vòng kiểm tra của bot (vùng KV riêng), rồi giả lập TRMNL lấy dữ liệu
-            for H in $YT; do
-              VID=$(call "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null)
-              [ -z "$VID" ] && { echo "RUNCHECK $H: không live"; continue; }
-              echo "RUNCHECK $H $(call "$B/runcheck?$K&id=yt-$H" | tr -d '\n' | head -c 1500)"
-              echo "SIM $H $(call "$B/trmnlsim?$K&keep=1&n=2&gap=30000&ids=yt-$H" | tr -d '\n' | head -c 2500)"
-            done
-            echo ok > yt.png; exit 0
-          fi
-          # Chạy nguyên vòng kiểm tra của bot (ghi vào vùng KV riêng) với từng tài khoản TikTok, dừng ở tài khoản đầu tiên đang live và lấy được hình
-          for ID in ${IDS:-tt-cbsnews tt-embechiiu_ tt-ducnguyen37999 tt-quakhu.cuaanh tt-bacgau1989 tt-nbcnews tt-abcnews tt-skynews tt-aljazeeraenglish tt-foxnews tt-dailymail tt-bbcnews}; do
-            call "$B/runcheck?$K&id=$ID" > rc.json
-            python3 -c "import json;d=json.load(open('rc.json'));u=d['user'];print('RUNCHECK','$ID',json.dumps({k:u.get(k) for k in ['live','source','shotKind','shotVia','shotW','shotH','shotError']},ensure_ascii=False),'img',d.get('img'),'budget',d.get('budget'))" 2>/dev/null || { echo "RUNCHECK $ID ?? $(head -c 200 rc.json)"; }
-            grep -q '"shotVia": "stream"' rc.json && break
-          done
-          # Giả lập TRMNL lấy dữ liệu: /trmnl của bot chính phải chụp hình mới rồi trả lời trong vòng ~7 giây (TRMNL chờ 10 giây)
-          echo "=== TRMNLSIM"; call "$B/trmnlsim?$K&n=6&gap=4000&ids=$(q "${SIM:-tt-ducnguyen37999,tt-abcnews,tt-cbsnews,yt-tructiepgame-official}")" > sim.json; cat sim.json | head -c 6000; echo
-          # YouTube: trang bị chặn / không phát được thì phải dừng sớm và báo rõ lý do
-          for H in LofiGirl aljazeeraenglish SkyNews; do
-            VID=$(call "$B/yt?$K&h=$H" | python3 -c "import json,sys;print(json.load(sys.stdin).get('videoId') or '')" 2>/dev/null); [ -n "$VID" ] && { echo "YT live: $H $VID"; break; }
-          done
-          echo "=== SHOT YT $VID"; call "$B/shot?$K&key=lab:shot:yt&url=$(q "https://www.youtube.com/watch?v=$VID")"; echo
-          echo ok > yt.png
-      - uses: actions/upload-artifact@v4
-        with:
-          name: shot
-          path: yt.png
+      - run: |
+          mkdir o; cd o
+          get() { for n in "$@"; do c=$(curl -s -o "$n" -w '%{http_code}' "https://i.ytimg.com/vi/$V/$n?t=$RANDOM"); echo "$n $c $(stat -c %s $n) $(md5sum $n | cut -c1-8) $(file -b $n | grep -oE '[0-9]+x[0-9]+' | tail -1)"; done; }
+          get maxresdefault_live.jpg maxresdefault.jpg hq720_live.jpg sddefault_live.jpg hqdefault_live.jpg maxres1_live.jpg maxres2_live.jpg maxres3_live.jpg maxres1.jpg maxres2.jpg maxres3.jpg sd1_live.jpg sd1.jpg sd2.jpg sd3.jpg hq1_live.jpg hq1.jpg hq2.jpg hq3.jpg mq1.jpg 1_live.jpg 1.jpg 2.jpg 3.jpg
+          sleep 60; echo "--- sau 1 phút"; mkdir b; cd b; get maxresdefault_live.jpg maxres1.jpg maxres2.jpg maxres3.jpg hq1.jpg hq2.jpg; cd ..
+          for n in maxresdefault_live.jpg maxres1.jpg maxres2.jpg maxres3.jpg hq1.jpg hq2.jpg hq3.jpg; do
+            curl -s -X PUT -H "Authorization: Bearer $T" --data-binary @$n "https://api.cloudflare.com/client/v4/accounts/$A/storage/kv/namespaces/6e4cd40e77f743c79ee3367a81cdf999/values/lab:th:$n?expiration_ttl=3600" >/dev/null; done
