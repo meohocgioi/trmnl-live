@@ -47,7 +47,7 @@ export function mergeFresh(st, f) {
     const { sbOff, ...pic } = x;
     Object.assign(u, pic, { shotError: null });
     if (u.sb && sbOff != null) u.sb.off = sbOff; // độ lệch số tấm ảnh xem trước YouTube → lần sau tìm nhanh hơn
-    delete u.hold;
+    if (x.shotKind === 'screen') delete u.hold; // ảnh xem trước YouTube không phải là đã mở được trang → vẫn nghỉ đủ 30 phút
   }
   if (f.sync) st.sync = f.sync;
   st.budget = st.budget || { day: '', ms: 0 };
@@ -119,6 +119,19 @@ export function pollSchedule(polls, now = Date.now()) {
 // TRMNL còn đang lấy dữ liệu đều không (hay đang ngủ / tắt)? Chưa biết lịch thì coi như đang thức.
 export function trmnlAwake(sch, now = Date.now()) {
   return !sch || now - sch.last < sch.interval * 2 + 10 * 60000;
+}
+
+// YouTube: có nên mở trang live lúc này không. Mở càng ít càng tốt: mỗi lượt TRMNL chỉ 1 lần, ngay trước khi TRMNL lấy dữ liệu
+// (chưa biết lịch / TRMNL đang ngủ: 30 phút/lần). Đang nghỉ vì YouTube hỏi robot thì không mở.
+export function ytDue(id, cfg, st, sch, now = Date.now()) {
+  const u = (st.users || {})[id];
+  if (!id.startsWith('yt-') || !u || !u.live || !flagsOf(cfg, id).screen || (cfg.shotMode || 'screen') !== 'screen') return false;
+  if (u.hold && u.hold.until > now) return false;
+  if (!u.sb && !u.noPv) return true; // buổi live mới, chưa có gì để hiện
+  if (!u.ytPlays) return false; // buổi này trình duyệt không phát được → dùng ảnh xem trước
+  const ago = now - (u.ytOpenAt || 0);
+  if (sch && trmnlAwake(sch, now)) return now >= sch.from && now <= sch.to && ago > 15 * 60000;
+  return ago >= 30 * 60000;
 }
 
 // Bình thường bot chụp hình ngay lúc TRMNL gọi /trmnl (freshShots). Nếu lượt gần nhất KHÔNG kịp (chụp chậm hơn thời gian

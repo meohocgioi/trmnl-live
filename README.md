@@ -52,8 +52,9 @@ Lệnh **/update** vẫn còn để chạy lại khi cần, ví dụ vừa thêm
 `/status` `/shot` `/shot tên` `/add link` (TikTok/YouTube/Facebook) `/add yt tên` `/add fb tên` `/add tt tên` `/remove tên` `/list` `/settings` `/preview` `/trmnl` `/version` `/update` `/help`
 
 - TikTok: lấy 1 khung hình từ chính luồng video mà trang live đang tải (xem "Cách lấy hình" bên dưới); dự phòng ảnh cover.
-- YouTube: trình duyệt của Cloudflare từ Chrome 159 (14/12/2026) thiếu bộ giải mã nên không phát được live YouTube. Bot dùng **ảnh xem trước của buổi live** (`src/yt-preview.js`): các ảnh nhỏ trang live gửi cho người xem để hiện khi rê chuột trên thanh thời gian. Là cảnh thật, trễ 20–60 giây, mỗi khung 159×90 điểm ảnh; bot lấy khung rõ nhất trong vài giây cuối, nâng sáng cảnh tối rồi phóng to.
-  Mỗi buổi live bot chỉ mở trang YouTube tới khi có mẫu link ảnh xem trước, sau đó chỉ tải 1–2 ảnh nhỏ cho mỗi lượt. Nếu trình duyệt phát lại được video thì bot tự chuyển sang khung hình nét.
+- YouTube: khi trình duyệt phát được video, bot lấy **khung hình nét** từ trình phát (từ 25/12/2026 lại phát được). Mỗi lượt TRMNL chỉ mở trang 1 lần, ngay trước khi TRMNL lấy dữ liệu (`ytDue`), ảnh nét được giữ tối đa 40 phút.
+  Không có ảnh nét thì dùng **ảnh xem trước của buổi live** (`src/yt-preview.js`): cảnh thật, trễ 20–60 giây, nhưng chỉ 159×90 điểm nên mờ. Ảnh công khai cỡ lớn của YouTube (`maxresdefault_live`…) chỉ là ảnh bìa chủ kênh đặt, không phải cảnh live.
+  Buổi nào trình duyệt không phát được thì bot chỉ mở trang tới khi có mẫu link ảnh xem trước, sau đó chỉ tải 1–2 ảnh nhỏ mỗi lượt.
   YouTube hỏi "Sign in to confirm you're not a bot" → bot dừng, dùng thumbnail, 30 phút sau mới thử lại. Bot không tìm cách vượt lớp kiểm tra này, không giả làm ứng dụng khác, không chặn quảng cáo.
   Đã thử (12/2026) và không dùng: đọc thẳng luồng video (YouTube trả 403); Chrome bản đầy đủ trong Cloudflare Containers (phát được, nhưng mở mới lần nào cũng bị hỏi robot — mã thử nghiệm ở commit 27c8213).
 - Facebook (thử nghiệm): cần `FACEBOOK_COOKIE`.

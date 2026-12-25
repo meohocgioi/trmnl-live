@@ -1,5 +1,5 @@
 import { runCheck, freshShots } from './check.js';
-import { getConfig, getState, getImage, getPolls, recordPoll, pollSchedule, jitDue } from './store.js';
+import { getConfig, getState, getImage, getPolls, recordPoll, pollSchedule, jitDue, ytDue } from './store.js';
 import { handleTelegram, setupWebhook } from './telegram.js';
 import { buildPayload } from './payload.js';
 
@@ -119,6 +119,8 @@ async function tick(env) {
   if (sch && now >= sch.from && now <= sch.to) {
     const [cfg, st] = await Promise.all([getConfig(env), getState(env)]);
     if (jitDue(sch, cfg, st, now)) return runCheck(env, { force: true, jit: true });
+    const yt = cfg.users.find((id) => ytDue(id, cfg, st, sch, now));
+    if (yt) return runCheck(env, { force: true, jit: true, only: yt });
   }
   return runCheck(env);
 }

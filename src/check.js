@@ -5,7 +5,7 @@ import { checkLive as fbCheck } from './facebook.js';
 import { idInfo } from './platforms.js';
 import { screenshotTargets, browserUsedSec } from './shot.js';
 import { latestPreview } from './yt-preview.js';
-import { getConfig, getState, saveState, putImage, flagsOf, getPolls, pollSchedule, trmnlAwake, MAX_USERS, getFresh, saveFresh, usedBrowserSec } from './store.js';
+import { getConfig, getState, saveState, putImage, flagsOf, getPolls, pollSchedule, ytDue, trmnlAwake, MAX_USERS, getFresh, saveFresh, usedBrowserSec } from './store.js';
 import { notifyEvents } from './telegram.js';
 import { imgSize, fmtTime } from './util.js';
 
@@ -33,6 +33,9 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // Thời gian từng bước của 1 lượt mở trình duyệt (ghi vào log để biết lượt chậm là chậm ở đâu)
 const timing = (r) => JSON.stringify({ launch: r.launchMs, ...Object.fromEntries(Object.entries(r.results || {}).filter(([, x]) => x && x.t).map(([k, x]) => [k, x.t])) });
+
+// Ảnh nét của YouTube được giữ bao lâu trước khi thay bằng ảnh xem trước (mới nhưng mờ): đủ cho 1 lượt TRMNL kế tiếp
+const YT_KEEP = 40 * 60000;
 
 // Ảnh đang giữ có phải hình THẬT, NÉT của đúng buổi live này không
 const isSharp = (u) => u.shotKind === 'screen' && !!u.shotAt && (!u.liveSince || u.shotAt >= u.liveSince) && (!u.vid || !u.shotVid || u.shotVid === u.vid);
@@ -169,13 +172,13 @@ export async function runCheck(env, opts = {}) {
       targets.push({ id, url: liveUrl, cookie: env.TIKTOK_COOKIE, domain: '.tiktok.com', stream: true });
     } else if (plat === 'yt' && canBrowser && info.videoId) {
       // Mở trang live YouTube để lấy 1 trong 2 thứ:
-      //  - trình duyệt phát được video → khung hình nét đang phát (mỗi lượt mở lại);
-      //  - không phát được (trình duyệt của Cloudflare thiếu bộ giải mã từ 14/12/2026) → mẫu link ảnh xem trước của buổi live.
-      //    Có mẫu link rồi thì cả buổi live đó không cần mở trang nữa.
-      // YouTube hỏi robot → dừng, nghỉ 30 phút rồi mới thử lại (nút Chụp ngay thì thử luôn).
+      //  - trình duyệt phát được video → khung hình nét đang phát (mỗi lượt TRMNL mở 1 lần, xem ytDue);
+      //  - không phát được → mẫu link ảnh xem trước của buổi live; có rồi thì buổi đó không mở trang nữa.
+      // YouTube hỏi robot → nghỉ 30 phút, kể cả khi bấm Chụp ngay.
       const u = st.users[id];
-      if ((u.sb || u.noPv) && !u.ytPlays && !(forceShot && u.noPv)) continue;
-      if (!forceShot && u.hold && u.hold.until > now) continue;
+      if (u.hold && u.hold.until > now) continue;
+      if (forceShot ? u.sb && !u.ytPlays : !ytDue(id, cfg, st, sch, now)) continue;
+      u.ytOpenAt = now;
       targets.push({ id, url: watch, cookie: 'SOCS=CAI; CONSENT=YES+1', domain: '.youtube.com', yt: true, video: true, ownUA: true });
     } else if (plat === 'fb' && canBrowser && info.videoUrl) {
       targets.push({ id, url: info.videoUrl, cookie: env.FACEBOOK_COOKIE, domain: '.facebook.com' });
@@ -214,7 +217,7 @@ export async function runCheck(env, opts = {}) {
       continue;
     }
     if (r) {
-      if (plat === 'yt') { if (!r.bot) u.ytPlays = false; if (r.sb) { u.sb = r.sb; delete u.noPv; } }
+      if (plat === 'yt') { if (!r.bot) u.ytPlays = !r.blocked; /* lỗi vặt (quảng cáo dài, tải chậm) thì lượt sau thử lại */ if (r.sb) { u.sb = r.sb; delete u.noPv; } }
       // Bị hỏi robot → nghỉ 30 phút. "Không phát được" mà đã có mẫu link ảnh xem trước thì không cần nghỉ (không mở trang nữa)
       if (r.bot || (r.blocked && !u.sb)) u.hold = { until: now + 30 * 60000, msg: r.error };
       else delete u.hold;
@@ -222,8 +225,8 @@ export async function runCheck(env, opts = {}) {
     const held = !r && u.hold && u.hold.until > now ? u.hold.msg : null; // đang nghỉ thử → vẫn báo lý do
     // Không chụp được (trình duyệt bận / lỗi / bị chặn) mà vẫn còn ảnh chụp THẬT của phiên live này → giữ ảnh đó,
     // không thay bằng ảnh bìa (ảnh bìa là hình streamer tự đặt, khác màn hình live).
-    // YouTube: chỉ giữ tối đa 30 phút, sau đó chuyển sang thumbnail.
-    if (cfg.shotMode === 'screen' && isSharp(u) && (plat !== 'yt' || now - u.shotAt < 30 * 60000)) {
+    // YouTube: giữ tối đa YT_KEEP, sau đó chuyển sang ảnh xem trước / thumbnail.
+    if (cfg.shotMode === 'screen' && isSharp(u) && (plat !== 'yt' || now - u.shotAt < YT_KEEP)) {
       u.shotError = r?.error || held ? `${r?.error || held} — giữ ảnh chụp lúc ${fmtTime(u.shotAt)}` : null;
       continue;
     }
@@ -302,7 +305,7 @@ export async function freshShots(env, ctx, opts = {}) {
     const u = st.users[id];
     const { plat, liveUrl } = idInfo(id);
     if (!u || !u.live || !flagsOf(cfg, id).screen) continue;
-    if (plat === 'yt' && u.sb && !(isSharp(u) && now - u.shotAt < 10 * 60000)) previews.push(id);
+    if (plat === 'yt' && u.sb && !(isSharp(u) && now - u.shotAt < YT_KEEP)) previews.push(id);
     if (plat !== 'tt' || !canBrowser) continue;
     if (isSharp(u) && now - u.shotAt < minAgeMs) continue; // vừa chụp xong (preview / lượt kiểm tra vừa chạy)
     targets.push({ id, url: liveUrl, cookie: env.TIKTOK_COOKIE, domain: '.tiktok.com', stream: true, quick: true, streamOnly: true });

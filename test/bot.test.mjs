@@ -96,11 +96,25 @@ test('YouTube', async (t) => {
     const n = w.opened; w.asked = 0; await later(10, 3); await get('/trmnl');
     assert.equal(w.opened, n); assert.equal(w.asked, 0); w.sheets = 200;
   });
-  await t.test('trình duyệt phát lại được YouTube → tự dùng hình nét; bị hỏi robot thì giữ hình nét dưới 30 phút', async () => {
-    w.vid = 'VID00000004'; w.page = 'ok'; await later(10, 2); u = await user();
+  await t.test('phát được → hình nét; mỗi lượt TRMNL chỉ mở trang 1 lần, ngay trước khi TRMNL lấy; hỏi robot thì nghỉ đủ 30 phút', async () => {
+    w.vid = 'VID00000004'; w.page = 'ok'; await later(10); u = await user();
     assert.equal(u.shotKind, 'screen'); assert.equal(u.shotVia, 'video'); assert.ok(u.ytPlays);
-    w.page = 'bot'; await later(10, 2); assert.equal((await user()).shotKind, 'screen');
-    await later(10, 2); assert.equal((await user()).shotKind, 'preview');
+    const opens = []; // giờ mở trang (ms)
+    const cycle = async () => { // 1 lượt TRMNL: 31 phút cron rồi TRMNL lấy dữ liệu
+      const at = [];
+      for (let i = 0; i < 31; i++) { fwd(1); const n = w.opened; await cron(); if (w.opened > n) { at.push(31 - i - 1); opens.push(Date.now()); } }
+      await get('/trmnl'); return at;
+    };
+    await get('/trmnl');
+    for (let i = 0; i < 2; i++) { const at = await cycle(); assert.equal(at.length, 1); assert.ok(at[0] <= 5, 'mở quá sớm: ' + at); }
+    u = await user(); assert.equal(u.shotKind, 'screen'); assert.ok(Date.now() - u.shotAt <= 5 * MIN);
+    w.page = 'bot'; await cycle(); u = await user();
+    assert.equal(u.shotKind, 'screen'); assert.ok(u.hold); // ảnh nét lượt trước, không bị ảnh mờ đè
+    const n = w.opened; await runCheck(env, { force: true, forceShot: true }); assert.equal(w.opened, n); // Chụp ngay cũng không cãi lệnh nghỉ
+    await cycle(); await cycle(); assert.equal((await user()).shotKind, 'preview');
+    for (let i = 1; i < opens.length; i++) assert.ok(opens[i] - opens[i - 1] >= 25 * MIN);
+    const b = w.opened; assert.ok((await user()).hold); fwd(8); await get('/trmnl'); await cron(); assert.equal(w.opened, b); // lấy ảnh mờ không xoá lệnh nghỉ
+    w.page = 'ok'; await cycle(); await cycle(); assert.equal((await user()).shotKind, 'screen');
   });
   await t.test('tắt live → OFFLINE, xoá mẫu link', async () => {
     w.ytLive = false; w.page = 'noplay'; await runCheck(env, { force: true }); u = await user();
